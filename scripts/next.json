@@ -1,0 +1,37 @@
+{
+  "title": "The $3.40 Your Cart Doesn't Show You",
+  "voice": "en-US-AndrewNeural",
+  "segments": [
+    {
+      "voice": "Your cart says $60.00. Checkout says $63.40, because of a $3.40 fee.",
+      "visual": "card",
+      "text": "$63.40",
+      "label": "TOTAL $63.40",
+      "expression": "shocked",
+      "pose": "hands_up"
+    },
+    {
+      "voice": "Watch this. Add to cart, then go to checkout.",
+      "visual": "capture",
+      "label": "CHECKOUT",
+      "expression": "suspicious",
+      "pose": "point"
+    },
+    {
+      "voice": "There it is. A $3.40 service fee, not in your cart.",
+      "visual": "card",
+      "text": "$3.40 FEE",
+      "label": "FEE $3.40",
+      "expression": "smug",
+      "pose": "hold_card"
+    },
+    {
+      "voice": "That's one order. Now count yours.",
+      "visual": "card",
+      "text": "ONE ORDER",
+      "label": "ONE ORDER",
+      "expression": "sad",
+      "pose": "shrug"
+    }
+  ]
+}
