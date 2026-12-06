@@ -1,0 +1,37 @@
+{
+  "categories": [
+    {
+      "id": "fee-one-order",
+      "rung": 1,
+      "risk": "low",
+      "headline_key": "fee_s",
+      "title": "The {fee_s} Your Cart Doesn't Show You",
+      "hook": "Your cart says {cart_total_s}. Checkout says {checkout_total_s}, because of a {fee_s} fee.",
+      "fee_line": "There it is. A {fee_s} service fee, not in your cart.",
+      "stake_line": "That's one order. Now count yours.",
+      "stake_card": "ONE ORDER"
+    },
+    {
+      "id": "fee-percent-of-cart",
+      "rung": 2,
+      "risk": "low",
+      "headline_key": "fee_pct_s",
+      "title": "{fee_pct_s} Of Your Order Vanishes At Checkout",
+      "hook": "Your cart says {cart_total_s}. Checkout adds {fee_s}, which is {fee_pct_s} of it.",
+      "fee_line": "There it is. A {fee_s} service fee, not in your cart.",
+      "stake_line": "Every order, the same cut. Count your last five.",
+      "stake_card": "{fee_pct_s} GONE"
+    },
+    {
+      "id": "fee-yearly",
+      "rung": 3,
+      "risk": "low",
+      "headline_key": "yearly_s",
+      "title": "{yearly_s} A Year In Checkout Fees",
+      "hook": "{orders_per_week} orders a week, with a {fee_s} fee each time, is {yearly_s} a year.",
+      "fee_line": "There it is. A {fee_s} service fee, not in your cart.",
+      "stake_line": "That's the math on your own cart. Check it.",
+      "stake_card": "{yearly_s} A YEAR"
+    }
+  ]
+}
