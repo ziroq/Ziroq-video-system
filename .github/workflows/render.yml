@@ -23,6 +23,9 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+
       - run: pip install edge-tts playwright
 
       - run: python -m playwright install --with-deps chromium
