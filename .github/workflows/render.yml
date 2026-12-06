@@ -2,11 +2,9 @@ name: render-episode
 
 on:
   workflow_dispatch:
-    inputs:
-      script:
-        description: "Path to script JSON"
-        required: true
-        default: "scripts/episode1.json"
+
+permissions:
+  contents: write
 
 jobs:
   render:
@@ -32,7 +30,10 @@ jobs:
 
       - run: npm install
 
-      - run: python pipeline/build.py "${{ inputs.script }}"
+      - name: Pick next episode
+        run: python pipeline/next_episode.py
+
+      - run: python pipeline/build.py scripts/next.json
 
       - name: Install Remotion browser
         run: npx remotion browser ensure
@@ -40,17 +41,18 @@ jobs:
       - name: Render video
         run: mkdir -p out && npx remotion render src/index.ts Episode out/episode.mp4 --log=verbose --concurrency=2
 
-      - name: Find the video
-        if: always()
-        run: |
-          echo "--- out folder ---"
-          ls -la out || echo "no out folder"
-          echo "--- every mp4 in the project ---"
-          find . -name "*.mp4" -not -path "./node_modules/*"
-
       - name: Upload video
         uses: actions/upload-artifact@v4
         with:
           name: episode
           path: out/
           if-no-files-found: warn
+
+      - name: Save episode log to repo
+        if: success()
+        run: |
+          git config user.name "shorts-engine"
+          git config user.email "engine@users.noreply.github.com"
+          git add pool/ledger.json scripts/next.json
+          git commit -m "Log episode" || echo "nothing to commit"
+          git push
