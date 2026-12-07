@@ -1,4 +1,5 @@
 import importlib
+import math
 import pathlib
 import shutil
 import sys
@@ -8,6 +9,7 @@ import zipfile
 
 import addon_utils
 import bpy
+from mathutils import Vector
 
 OUT = pathlib.Path("out")
 OUT.mkdir(exist_ok=True)
@@ -19,6 +21,7 @@ ZIP = pathlib.Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 PACKS = {
     "system": "https://files2.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
     "skins01": "https://files2.makehumancommunity.org/asset_packs/skins01/skins01_cc0.zip",
+    "pants01": "https://files2.makehumancommunity.org/asset_packs/pants01/pants01_cc0.zip",
 }
 
 
@@ -56,8 +59,8 @@ def mpfb_module_names():
 def fetch_packs():
     for name, url in PACKS.items():
         dest = ASSETS / name
-        zpath = ASSETS / f"{name}.zip"
         if not dest.exists():
+            zpath = ASSETS / f"{name}.zip"
             urllib.request.urlretrieve(url, zpath)
             dest.mkdir()
             with zipfile.ZipFile(zpath) as z:
@@ -65,9 +68,20 @@ def fetch_packs():
         print("PACK", name, sum(1 for _ in dest.rglob("*")), "files")
 
 
-def first(pattern, suffix):
-    hits = sorted(p for p in ASSETS.rglob(f"*{suffix}") if pattern in p.name.lower())
+def find_asset(keyword, suffix, folder):
+    hits = sorted(p for p in folder.rglob(f"*{suffix}") if keyword in p.name.lower())
     return hits[0] if hits else None
+
+
+def attach(hs, human, path, kind, label):
+    if path is None:
+        print("ASSET ERR", label, "not found")
+        return
+    try:
+        hs.HumanService.add_mhclo_asset(str(path), human, asset_type=kind)
+        print("ATTACHED", label, path.name)
+    except BaseException as e:
+        print("ASSET ERR", label, str(e)[:200])
 
 
 try:
@@ -89,7 +103,6 @@ try:
         names = mpfb_module_names()
     if not names:
         raise SystemExit("MPFB NOT INSTALLED")
-
     mod_name = names[0]
     try:
         addon_utils.enable(mod_name, default_set=True, persistent=True)
@@ -97,40 +110,64 @@ try:
         print("ENABLE WARNING", str(e)[:200])
 
     fetch_packs()
-    skin = first("toon", ".mhmat") or first("", ".mhmat")
-    hair = first("bob01", ".mhclo") or first("short01", ".mhclo")
-    print("SKIN", skin)
-    print("HAIR", hair)
-
+    system = ASSETS / "system"
     hs = importlib.import_module(mod_name + ".services.humanservice")
-    human = hs.HumanService.create_human()
-    print("CREATED", getattr(human, "name", human))
 
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.ops.object.delete()
+    human = hs.HumanService.create_human()
+
+    skin = find_asset("toon", ".mhmat", ASSETS / "system")
     if skin:
         try:
             hs.HumanService.set_character_skin(str(skin), human, skin_type="MAKESKIN")
-            print("SKIN APPLIED")
+            print("SKIN", skin.name)
         except BaseException as e:
-            print("ASSET ERR skin", str(e)[:300])
-    if hair:
-        try:
-            hs.HumanService.add_mhclo_asset(str(hair), human, asset_type="hair")
-            print("HAIR APPLIED")
-        except BaseException as e:
-            print("ASSET ERR hair", str(e)[:300])
+            print("ASSET ERR skin", str(e)[:200])
+
+    attach(hs, human, find_asset("bob01", ".mhclo", system), "hair", "hair")
+    attach(hs, human, find_asset("brown", ".mhclo", system), "eyes", "eyes")
+    attach(hs, human, find_asset("eyebrow001", ".mhclo", system), "eyebrows", "eyebrows")
+    attach(hs, human, find_asset("teeth_base", ".mhclo", system), "teeth", "teeth")
+    attach(hs, human, find_asset("", ".mhclo", ASSETS / "pants01"), "clothes", "pants")
+
+    try:
+        hs.HumanService.add_builtin_rig(human, "default_no_toes")
+        print("RIG default_no_toes")
+    except BaseException as e:
+        print("RIG ERR", str(e)[:200])
 
     meshes = [o for o in bpy.data.objects if o.type == "MESH"]
-    print("HUMAN MESHES", [(o.name, len(o.data.vertices)) for o in meshes])
+    pts = []
+    for o in meshes:
+        pts += [o.matrix_world @ Vector(c) for c in o.bound_box]
+    mn = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+    mx = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+    center = (mn + mx) / 2
+    height = mx.z - mn.z
 
-    if meshes:
-        bpy.ops.object.select_all(action="DESELECT")
-        for o in meshes:
-            o.select_set(True)
-        bpy.context.view_layer.objects.active = meshes[0]
-        glb = OUT / "human_full.glb"
-        bpy.ops.export_scene.gltf(filepath=str(glb), export_format="GLB",
-                                  use_selection=True)
-        print("GLB BYTES", glb.stat().st_size)
+    bpy.ops.object.light_add(type="SUN", location=(2, -3, 4))
+    bpy.context.object.data.energy = 4
+    bpy.ops.object.light_add(type="AREA", location=(-2, -3, 2))
+    bpy.context.object.data.energy = 400
+    bpy.context.object.data.size = 4
+
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 32
+    scene.render.resolution_x = 720
+    scene.render.resolution_y = 1280
+    scene.render.image_settings.file_format = "PNG"
+
+    bpy.ops.object.camera_add(location=(center.x, center.y - height * 2.6, center.z + height * 0.05),
+                              rotation=(math.radians(90), 0, 0))
+    cam = bpy.context.object
+    cam.data.lens = 85
+    scene.camera = cam
+    scene.render.filepath = str((OUT / "presenter_front.png").resolve())
+    bpy.ops.render.render(write_still=True)
+    print("RENDERED presenter_front.png")
 
 except BaseException:
     print("FAILED")
