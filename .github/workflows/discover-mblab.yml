@@ -17,5 +17,12 @@ jobs:
       - name: Install Blender as a Python module
         run: pip install bpy
 
-      - name: Install MB-Lab and list its commands
-        run: python tools/discover_mblab.py
+      - name: Probe human generation
+        run: python tools/probe_human.py
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: human-probe
+          path: out/
+          if-no-files-found: ignore
