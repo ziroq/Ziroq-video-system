@@ -22,6 +22,8 @@ PACKS = {
     "system": "https://files2.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
     "skins01": "https://files2.makehumancommunity.org/asset_packs/skins01/skins01_cc0.zip",
     "pants01": "https://files2.makehumancommunity.org/asset_packs/pants01/pants01_cc0.zip",
+    "shirts01": "https://files2.makehumancommunity.org/asset_packs/shirts01/shirts01_cc0.zip",
+    "shoes01": "https://files2.makehumancommunity.org/asset_packs/shoes01/shoes01_cc0.zip",
 }
 
 
@@ -61,21 +63,27 @@ def fetch_packs():
         dest = ASSETS / name
         if not dest.exists():
             zpath = ASSETS / f"{name}.zip"
-            urllib.request.urlretrieve(url, zpath)
-            dest.mkdir()
-            with zipfile.ZipFile(zpath) as z:
-                z.extractall(dest)
+            try:
+                urllib.request.urlretrieve(url, zpath)
+                dest.mkdir()
+                with zipfile.ZipFile(zpath) as z:
+                    z.extractall(dest)
+            except BaseException as e:
+                print("PACK ERR", name, str(e)[:150])
+                continue
         print("PACK", name, sum(1 for _ in dest.rglob("*")), "files")
 
 
-def find_asset(keyword, suffix, folder):
-    hits = sorted(p for p in folder.rglob(f"*{suffix}") if keyword in p.name.lower())
+def candidates(folder, suffix, keywords):
+    files = sorted(p for p in folder.rglob(f"*{suffix}"))
+    hits = [p for p in files if any(k in p.name.lower() for k in keywords)]
+    print("CANDIDATES", suffix, keywords, [p.name for p in hits][:20])
     return hits[0] if hits else None
 
 
 def attach(hs, human, path, kind, label):
     if path is None:
-        print("ASSET ERR", label, "not found")
+        print("ASSET ERR", label, "no matching file")
         return
     try:
         hs.HumanService.add_mhclo_asset(str(path), human, asset_type=kind)
@@ -117,7 +125,7 @@ try:
     bpy.ops.object.delete()
     human = hs.HumanService.create_human()
 
-    skin = find_asset("toon", ".mhmat", ASSETS / "system")
+    skin = candidates(ASSETS / "system", ".mhmat", ["toon"])
     if skin:
         try:
             hs.HumanService.set_character_skin(str(skin), human, skin_type="MAKESKIN")
@@ -125,11 +133,13 @@ try:
         except BaseException as e:
             print("ASSET ERR skin", str(e)[:200])
 
-    attach(hs, human, find_asset("bob01", ".mhclo", system), "hair", "hair")
-    attach(hs, human, find_asset("brown", ".mhclo", system), "eyes", "eyes")
-    attach(hs, human, find_asset("eyebrow001", ".mhclo", system), "eyebrows", "eyebrows")
-    attach(hs, human, find_asset("teeth_base", ".mhclo", system), "teeth", "teeth")
-    attach(hs, human, find_asset("", ".mhclo", ASSETS / "pants01"), "clothes", "pants")
+    attach(hs, human, candidates(system, ".mhclo", ["bob01"]), "hair", "hair")
+    attach(hs, human, candidates(system, ".mhclo", ["brown"]), "eyes", "eyes")
+    attach(hs, human, candidates(system, ".mhclo", ["eyebrow001"]), "eyebrows", "eyebrows")
+    attach(hs, human, candidates(system, ".mhclo", ["teeth_base"]), "teeth", "teeth")
+    attach(hs, human, candidates(ASSETS / "pants01", ".mhclo", ["pants"]), "clothes", "pants")
+    attach(hs, human, candidates(ASSETS / "shirts01", ".mhclo", ["shirt", "tshirt", "tee"]), "clothes", "shirt")
+    attach(hs, human, candidates(ASSETS / "shoes01", ".mhclo", ["shoe", "boot", "sneaker", "sandal"]), "clothes", "shoes")
 
     try:
         hs.HumanService.add_builtin_rig(human, "default_no_toes")
@@ -165,9 +175,9 @@ try:
     cam = bpy.context.object
     cam.data.lens = 85
     scene.camera = cam
-    scene.render.filepath = str((OUT / "presenter_front.png").resolve())
+    scene.render.filepath = str((OUT / "presenter_front_v2.png").resolve())
     bpy.ops.render.render(write_still=True)
-    print("RENDERED presenter_front.png")
+    print("RENDERED presenter_front_v2.png")
 
 except BaseException:
     print("FAILED")
