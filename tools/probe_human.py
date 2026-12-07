@@ -6,12 +6,23 @@ import urllib.request
 import zipfile
 
 import bpy
+import bpy.utils as bpy_utils
 import addon_utils
 
 EXT = pathlib.Path("addons")
 OUT = pathlib.Path("out")
 ZIP = pathlib.Path("mpfb.zip")
+DATA = pathlib.Path("mpfb_data")
 OUT.mkdir(exist_ok=True)
+
+
+def _user_path(package, path="", create=True):
+    p = DATA / path
+    p.mkdir(parents=True, exist_ok=True)
+    return str(p)
+
+
+bpy_utils.extension_path_user = _user_path
 
 
 def fetch_mpfb():
@@ -33,12 +44,11 @@ def load_mpfb():
     candidates = [p.parent for p in EXT.rglob("__init__.py")
                   if p.parent.name.lower() == "mpfb"]
     if not candidates:
-        candidates = [p.parent for p in EXT.rglob("blender_manifest.toml")]
-    if not candidates:
         raise SystemExit("NO MPFB PACKAGE FOUND")
     pkg = min(candidates, key=lambda p: len(p.parts))
     sys.path.insert(0, str(pkg.parent.resolve()))
-    __import__("mpfb").register()
+    mod = __import__("mpfb")
+    mod.register()
 
 
 try:
