@@ -9,6 +9,11 @@
       "category": "fee-percent-of-cart",
       "rung": 2,
       "title": "5.7% Of Your Order Vanishes At Checkout"
+    },
+    {
+      "category": "fee-yearly",
+      "rung": 3,
+      "title": "$530 A Year In Checkout Fees"
     }
   ]
 }

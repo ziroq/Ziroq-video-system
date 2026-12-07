@@ -1,9 +1,9 @@
 {
-  "title": "5.7% Of Your Order Vanishes At Checkout",
+  "title": "$530 A Year In Checkout Fees",
   "voice": "en-US-AndrewNeural",
   "segments": [
     {
-      "voice": "Your cart says $60.00. Checkout adds $3.40, which is 5.7% of it.",
+      "voice": "3 orders a week, with a $3.40 fee each time, is $530 a year.",
       "visual": "card",
       "text": "$63.40",
       "label": "TOTAL $63.40",
@@ -26,10 +26,10 @@
       "pose": "hold_card"
     },
     {
-      "voice": "Every order, the same cut. Count your last five.",
+      "voice": "That's the math on your own cart. Check it.",
       "visual": "card",
-      "text": "5.7% GONE",
-      "label": "5.7% GONE",
+      "text": "$530 A YEAR",
+      "label": "$530 A YEAR",
       "expression": "sad",
       "pose": "shrug"
     }
