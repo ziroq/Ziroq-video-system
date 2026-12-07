@@ -1,4 +1,4 @@
-import importlib
+import json
 import pathlib
 import sys
 import traceback
@@ -8,63 +8,63 @@ import zipfile
 import bpy
 import addon_utils
 
-ZIP = pathlib.Path("mblab.zip")
 EXT = pathlib.Path("addons")
 OUT = pathlib.Path("out")
+ZIP = pathlib.Path("mpfb.zip")
 OUT.mkdir(exist_ok=True)
 
 
-def load_mblab():
-    if not ZIP.exists():
-        urllib.request.urlretrieve(
-            "https://github.com/animate1978/MB-Lab/archive/refs/heads/master.zip", ZIP)
+def fetch_mpfb():
+    api = "https://api.github.com/repos/makehumancommunity/mpfb2/releases/latest"
+    req = urllib.request.Request(api, headers={"User-Agent": "ziroq-engine"})
+    rel = json.loads(urllib.request.urlopen(req).read())
+    print("RELEASE", rel.get("tag_name"))
+    zips = [a for a in rel.get("assets", []) if a["name"].lower().endswith(".zip")]
+    url = zips[0]["browser_download_url"] if zips else rel["zipball_url"]
+    print("URL", url)
+    urllib.request.urlretrieve(url, ZIP)
     EXT.mkdir(exist_ok=True)
     with zipfile.ZipFile(ZIP) as z:
         z.extractall(EXT)
-    dirs = [p.parent for p in EXT.rglob("__init__.py")
-            if "bl_info" in p.read_text(errors="ignore")]
-    addon_dir = min(dirs, key=lambda p: len(p.parts))
-    sys.path.insert(0, str(addon_dir.parent.resolve()))
-    mod = importlib.import_module(addon_dir.name)
-    mod.register()
-    return addon_dir
+
+
+def load_mpfb():
+    fetch_mpfb()
+    candidates = [p.parent for p in EXT.rglob("__init__.py")
+                  if p.parent.name.lower() == "mpfb"]
+    if not candidates:
+        candidates = [p.parent for p in EXT.rglob("blender_manifest.toml")]
+    if not candidates:
+        raise SystemExit("NO MPFB PACKAGE FOUND")
+    pkg = min(candidates, key=lambda p: len(p.parts))
+    sys.path.insert(0, str(pkg.parent.resolve()))
+    __import__("mpfb").register()
 
 
 try:
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    addon_dir = load_mblab()
-    print("MBLAB READY", addon_dir)
+    addon_utils.enable("io_scene_gltf2", default_set=True, persistent=True)
+    load_mpfb()
+    print("MPFB READY")
 
-    assets = sorted(p for p in addon_dir.rglob("*")
-                    if p.suffix.lower() in {".blend", ".obj", ".fbx", ".glb", ".gltf"})
-    print("ASSET FILES:", [str(p.relative_to(addon_dir)) for p in assets][:80])
-
-    for p in [a for a in assets if a.suffix.lower() == ".blend"]:
-        try:
-            with bpy.data.libraries.load(str(p), link=False) as (src, dst):
-                dst.objects = list(src.objects)
-            for obj in dst.objects:
-                if obj is not None:
-                    bpy.context.scene.collection.objects.link(obj)
-            meshes = [o for o in dst.objects if o is not None and o.type == "MESH"]
-            print("IMPORTED BLEND", p.name,
-                  [(m.name, len(m.data.vertices)) for m in meshes])
-            if meshes:
-                break
-        except BaseException as e:
-            print("ERR blend", p.name, str(e)[:200])
+    from mpfb.services.humanservice import HumanService
+    human = HumanService.create_human()
+    print("CREATED", getattr(human, "name", human))
 
     meshes = [o for o in bpy.data.objects if o.type == "MESH"]
-    print("MESH OBJECTS:", [(o.name, len(o.data.vertices)) for o in meshes])
+    print("HUMAN MESHES:", [(o.name, len(o.data.vertices)) for o in meshes])
 
     if meshes:
-        addon_utils.enable("io_scene_gltf2", default_set=True, persistent=True)
-        bpy.ops.object.select_all(action="SELECT")
+        bpy.ops.object.select_all(action="DESELECT")
+        for o in meshes:
+            o.select_set(True)
+        bpy.context.view_layer.objects.active = meshes[0]
         glb = OUT / "human_probe.glb"
-        bpy.ops.export_scene.gltf(filepath=str(glb), export_format="GLB")
+        bpy.ops.export_scene.gltf(filepath=str(glb), export_format="GLB",
+                                  use_selection=True)
         print("GLB BYTES", glb.stat().st_size)
     else:
-        print("NO MESH FOUND")
+        print("NO HUMAN MESH")
 
 except BaseException:
     print("FAILED")
