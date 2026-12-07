@@ -4,6 +4,11 @@
       "category": "fee-one-order",
       "rung": 1,
       "title": "The $3.40 Your Cart Doesn't Show You"
+    },
+    {
+      "category": "fee-percent-of-cart",
+      "rung": 2,
+      "title": "5.7% Of Your Order Vanishes At Checkout"
     }
   ]
 }
