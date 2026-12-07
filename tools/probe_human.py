@@ -27,33 +27,32 @@ def load_mblab():
     sys.path.insert(0, str(addon_dir.parent.resolve()))
     mod = importlib.import_module(addon_dir.name)
     mod.register()
-    return mod
-
-
-def attempt(label, fn):
-    try:
-        result = fn()
-        print("OK", label, result)
-        return True
-    except BaseException as e:
-        print("ERR", label, type(e).__name__, str(e)[:300])
-        return False
+    return addon_dir
 
 
 try:
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    load_mblab()
-    print("MBLAB READY")
+    addon_dir = load_mblab()
+    print("MBLAB READY", addon_dir)
 
-    scene_props = [p for p in dir(bpy.context.scene) if "mb" in p.lower()]
-    print("SCENE MB PROPERTIES:", scene_props[:60])
+    assets = sorted(p for p in addon_dir.rglob("*")
+                    if p.suffix.lower() in {".blend", ".obj", ".fbx", ".glb", ".gltf"})
+    print("ASSET FILES:", [str(p.relative_to(addon_dir)) for p in assets][:80])
 
-    for group, name in [("mbast", "auto_modelling"),
-                        ("mbast", "button_random_on"),
-                        ("mbast", "button_random_off"),
-                        ("mbast", "button_rest_pose_on")]:
-        op = getattr(getattr(bpy.ops, group), name, None)
-        attempt(f"{group}.{name}", (lambda o=op: o()) if op else (lambda: "missing"))
+    for p in [a for a in assets if a.suffix.lower() == ".blend"]:
+        try:
+            with bpy.data.libraries.load(str(p), link=False) as (src, dst):
+                dst.objects = list(src.objects)
+            for obj in dst.objects:
+                if obj is not None:
+                    bpy.context.scene.collection.objects.link(obj)
+            meshes = [o for o in dst.objects if o is not None and o.type == "MESH"]
+            print("IMPORTED BLEND", p.name,
+                  [(m.name, len(m.data.vertices)) for m in meshes])
+            if meshes:
+                break
+        except BaseException as e:
+            print("ERR blend", p.name, str(e)[:200])
 
     meshes = [o for o in bpy.data.objects if o.type == "MESH"]
     print("MESH OBJECTS:", [(o.name, len(o.data.vertices)) for o in meshes])
@@ -62,10 +61,10 @@ try:
         addon_utils.enable("io_scene_gltf2", default_set=True, persistent=True)
         bpy.ops.object.select_all(action="SELECT")
         glb = OUT / "human_probe.glb"
-        attempt("export glb",
-                lambda: bpy.ops.export_scene.gltf(filepath=str(glb), export_format="GLB"))
-        if glb.exists():
-            print("GLB BYTES", glb.stat().st_size)
+        bpy.ops.export_scene.gltf(filepath=str(glb), export_format="GLB")
+        print("GLB BYTES", glb.stat().st_size)
+    else:
+        print("NO MESH FOUND")
 
 except BaseException:
     print("FAILED")
