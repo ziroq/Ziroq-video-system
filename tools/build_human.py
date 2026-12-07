@@ -74,11 +74,16 @@ def fetch_packs():
         print("PACK", name, sum(1 for _ in dest.rglob("*")), "files")
 
 
-def candidates(folder, suffix, keywords):
-    files = sorted(p for p in folder.rglob(f"*{suffix}"))
-    hits = [p for p in files if any(k in p.name.lower() for k in keywords)]
-    print("CANDIDATES", suffix, keywords, [p.name for p in hits][:20])
-    return hits[0] if hits else None
+def pick(folder, suffix, prefer, avoid=()):
+    files = [p for p in folder.rglob(f"*{suffix}")
+             if not any(a in p.name.lower() for a in avoid)]
+    for key in prefer:
+        for p in files:
+            if key in p.name.lower():
+                print("PICK", key, "->", p.name)
+                return p
+    print("PICK none", prefer, [p.name for p in files][:30])
+    return None
 
 
 def attach(hs, human, path, kind, label):
@@ -125,7 +130,7 @@ try:
     bpy.ops.object.delete()
     human = hs.HumanService.create_human()
 
-    skin = candidates(ASSETS / "system", ".mhmat", ["toon"])
+    skin = pick(system, ".mhmat", ["toon"])
     if skin:
         try:
             hs.HumanService.set_character_skin(str(skin), human, skin_type="MAKESKIN")
@@ -133,13 +138,16 @@ try:
         except BaseException as e:
             print("ASSET ERR skin", str(e)[:200])
 
-    attach(hs, human, candidates(system, ".mhclo", ["bob01"]), "hair", "hair")
-    attach(hs, human, candidates(system, ".mhclo", ["brown"]), "eyes", "eyes")
-    attach(hs, human, candidates(system, ".mhclo", ["eyebrow001"]), "eyebrows", "eyebrows")
-    attach(hs, human, candidates(system, ".mhclo", ["teeth_base"]), "teeth", "teeth")
-    attach(hs, human, candidates(ASSETS / "pants01", ".mhclo", ["pants"]), "clothes", "pants")
-    attach(hs, human, candidates(ASSETS / "shirts01", ".mhclo", ["shirt", "tshirt", "tee"]), "clothes", "shirt")
-    attach(hs, human, candidates(ASSETS / "shoes01", ".mhclo", ["shoe", "boot", "sneaker", "sandal"]), "clothes", "shoes")
+    attach(hs, human, pick(system, ".mhclo", ["bob01"]), "hair", "hair")
+    attach(hs, human, pick(system, ".mhclo", ["brown", "blue", "eye"],
+                           avoid=["brow", "lash"]), "eyes", "eyes")
+    attach(hs, human, pick(system, ".mhclo", ["eyebrow001"]), "eyebrows", "eyebrows")
+    attach(hs, human, pick(system, ".mhclo", ["teeth_base"]), "teeth", "teeth")
+    attach(hs, human, pick(ASSETS / "pants01", ".mhclo", ["pants"]), "clothes", "pants")
+    attach(hs, human, pick(ASSETS / "shirts01", ".mhclo", ["long", "shirt", "tee"]),
+           "clothes", "shirt")
+    attach(hs, human, pick(ASSETS / "shoes01", ".mhclo", ["sneaker", "shoe", "boot"],
+                           avoid=["overknee", "floppy", "high"]), "clothes", "shoes")
 
     try:
         hs.HumanService.add_builtin_rig(human, "default_no_toes")
@@ -175,9 +183,9 @@ try:
     cam = bpy.context.object
     cam.data.lens = 85
     scene.camera = cam
-    scene.render.filepath = str((OUT / "presenter_front_v2.png").resolve())
+    scene.render.filepath = str((OUT / "presenter_front_v3.png").resolve())
     bpy.ops.render.render(write_still=True)
-    print("RENDERED presenter_front_v2.png")
+    print("RENDERED presenter_front_v3.png")
 
 except BaseException:
     print("FAILED")
