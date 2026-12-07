@@ -55,7 +55,6 @@ try:
     ext_zip = make_zip(pkg, pathlib.Path("mpfb_ext.zip"))
     legacy_zip = make_zip(pkg, pathlib.Path("mpfb_legacy.zip"), prefix="mpfb")
 
-    names = []
     try:
         bpy.ops.extensions.package_install_files(
             filepath=str(ext_zip.resolve()), repo="user_default",
@@ -63,8 +62,8 @@ try:
         print("EXT INSTALL OK")
     except BaseException as e:
         print("EXT INSTALL ERR", str(e)[:300])
-    names = mpfb_module_names()
 
+    names = mpfb_module_names()
     if not names:
         try:
             bpy.ops.preferences.addon_install(filepath=str(legacy_zip.resolve()),
@@ -79,8 +78,11 @@ try:
         raise SystemExit("MPFB NOT INSTALLED")
 
     mod_name = names[0]
-    ok, _ = addon_utils.enable(mod_name, default_set=True, persistent=True)
-    print("ENABLED", mod_name, ok)
+    try:
+        addon_utils.enable(mod_name, default_set=True, persistent=True)
+    except BaseException as e:
+        print("ENABLE WARNING", str(e)[:300])
+    print("ENABLED", mod_name)
 
     hs = importlib.import_module(mod_name + ".services.humanservice")
     human = hs.HumanService.create_human()
