@@ -9,7 +9,7 @@ permissions:
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -21,8 +21,10 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6 libice6 libegl1
 
       - run: pip install edge-tts playwright
 
@@ -30,25 +32,39 @@ jobs:
 
       - run: npm install
 
+      - name: Install Blender 4.2
+        run: |
+          curl -sL https://download.blender.org/release/Blender4.2/ -o idx.html
+          F=$(grep -oE 'blender-4\.2\.[0-9]+-linux-x64\.tar\.xz' idx.html | sort -uV | tail -1)
+          curl -sL "https://download.blender.org/release/Blender4.2/$F" -o blender.tar.xz
+          tar -xf blender.tar.xz
+          mv blender-4.2.*-linux-x64 blender-bin
+
+      - name: Fetch MPFB
+        run: |
+          curl -sL -H "User-Agent: ziroq-engine" https://api.github.com/repos/makehumancommunity/mpfb2/releases/latest -o rel.json
+          URL=$(python3 -c "import json;r=json.load(open('rel.json'));a=[x for x in r.get('assets',[]) if x['name'].lower().endswith('.zip')];print(a[0]['browser_download_url'] if a else r['zipball_url'])")
+          curl -sL -H "User-Agent: ziroq-engine" "$URL" -o mpfb.zip
+
+      - name: Render Bill in 3D
+        run: ./blender-bin/blender -b --factory-startup --python tools/render_bill.py -- mpfb.zip
+
       - name: Pick next episode
         run: python pipeline/next_episode.py
 
-      - run: python pipeline/build.py scripts/next.json
-
-      - name: Install Remotion browser
-        run: npx remotion browser ensure
+      - name: Build episode
+        run: python pipeline/build.py scripts/next.json
 
       - name: Render video
-        run: mkdir -p out && npx remotion render src/index.ts Episode out/episode.mp4 --log=verbose --concurrency=2
+        run: mkdir -p out && npx remotion render src/index.ts Episode out/episode.mp4 --concurrency=2
 
-      - name: Upload video
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: episode
           path: out/
           if-no-files-found: warn
 
-      - name: Save episode log to repo
+      - name: Save episode log
         if: success()
         run: |
           git config user.name "shorts-engine"
