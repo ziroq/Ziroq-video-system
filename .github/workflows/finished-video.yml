@@ -1,0 +1,35 @@
+name: finished-video
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ffmpeg and fonts
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Install Python packages
+        run: pip install playwright pillow && python -m playwright install --with-deps chromium
+
+      - name: Capture checkouts
+        run: python tools/capture_rungs.py
+
+      - name: Build finished video
+        run: python tools/build_finished.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finished-video
+          path: |
+            out/episode.mp4
+            out/thumbnail.png
+            out/capture.json
