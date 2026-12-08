@@ -25,12 +25,10 @@ jobs:
           mv blender-4.2.*-linux-x64 blender-bin
           ./blender-bin/blender --version | head -1
 
-      - name: Fetch MPFB
+      - name: Fetch MPFB (tagged source, no API)
         run: |
-          curl -fsL -H "User-Agent: ziroq-engine" https://api.github.com/repos/makehumancommunity/mpfb2/releases/latest -o rel.json
-          URL=$(python3 -c "import json;r=json.load(open('rel.json'));a=[x for x in r.get('assets',[]) if x['name'].lower().endswith('.zip')];print(a[0]['browser_download_url'] if a else r['zipball_url'])")
-          echo "MPFB URL $URL"
-          curl -fsL -H "User-Agent: ziroq-engine" "$URL" -o mpfb.zip
+          curl -fL --retry 3 -o mpfb.zip https://github.com/makehumancommunity/mpfb2/archive/refs/tags/v2.0.18.zip
+          ls -la mpfb.zip
 
       - name: Build human in real Blender
         run: ./blender-bin/blender -b --factory-startup --python tools/build_human.py -- mpfb.zip
