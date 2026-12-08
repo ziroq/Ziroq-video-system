@@ -6,28 +6,29 @@ on:
 jobs:
   discover:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Blender 4.2 LTS and system libraries
+      - name: Install system libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6 libice6 libegl1
-          curl -sL https://download.blender.org/release/Blender4.2/ -o idx.html
-          F=$(grep -oE 'blender-4\.2\.[0-9]+-linux-x64\.tar\.xz' idx.html | sort -uV | tail -1)
-          echo "BLENDER FILE $F"
-          curl -sL "https://download.blender.org/release/Blender4.2/$F" -o blender.tar.xz
+          sudo apt-get install -y libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6 libice6 libegl1 libxkbcommon-x11-0 libxext6
+
+      - name: Install Blender 4.2.23
+        run: |
+          curl -fL --retry 3 -o blender.tar.xz https://download.blender.org/release/Blender4.2/blender-4.2.23-linux-x64.tar.xz
+          ls -la blender.tar.xz
           tar -xf blender.tar.xz
-          mv blender-4.2.*-linux-x64 blender-bin
+          mv blender-4.2.23-linux-x64 blender-bin
           ./blender-bin/blender --version | head -1
 
       - name: Fetch MPFB
         run: |
-          curl -sL -H "User-Agent: ziroq-engine" https://api.github.com/repos/makehumancommunity/mpfb2/releases/latest -o rel.json
+          curl -fsL -H "User-Agent: ziroq-engine" https://api.github.com/repos/makehumancommunity/mpfb2/releases/latest -o rel.json
           URL=$(python3 -c "import json;r=json.load(open('rel.json'));a=[x for x in r.get('assets',[]) if x['name'].lower().endswith('.zip')];print(a[0]['browser_download_url'] if a else r['zipball_url'])")
           echo "MPFB URL $URL"
-          curl -sL -H "User-Agent: ziroq-engine" "$URL" -o mpfb.zip
+          curl -fsL -H "User-Agent: ziroq-engine" "$URL" -o mpfb.zip
 
       - name: Build human in real Blender
         run: ./blender-bin/blender -b --factory-startup --python tools/build_human.py -- mpfb.zip
