@@ -26,6 +26,12 @@ PACKS = {
     "shoes01": "https://files2.makehumancommunity.org/asset_packs/shoes01/shoes01_cc0.zip",
 }
 
+BLUE = (0.05, 0.25, 0.85, 1.0)
+CHARCOAL = (0.07, 0.07, 0.08, 1.0)
+WHITE = (0.92, 0.92, 0.92, 1.0)
+BLACK = (0.01, 0.01, 0.01, 1.0)
+SKIN = (0.80, 0.56, 0.44, 1.0)
+
 
 def make_zip(src_dir, out_zip, prefix=None):
     with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as z:
@@ -82,7 +88,7 @@ def pick(folder, suffix, prefer, avoid=()):
             if key in p.name.lower():
                 print("PICK", key, "->", p.name)
                 return p
-    print("PICK none", prefer, [p.name for p in files][:30])
+    print("PICK none", prefer, [p.name for p in files][:40])
     return None
 
 
@@ -95,6 +101,43 @@ def attach(hs, human, path, kind, label):
         print("ATTACHED", label, path.name)
     except BaseException as e:
         print("ASSET ERR", label, str(e)[:200])
+
+
+def set_shape(body, must_any, value):
+    if body.data.shape_keys is None:
+        print("SHAPE none")
+        return
+    hits = []
+    for kb in body.data.shape_keys.key_blocks:
+        n = kb.name.lower()
+        if any(m in n for m in must_any):
+            kb.value = value
+            hits.append(kb.name)
+    print("SHAPE", must_any[0], value, hits[:8])
+
+
+def tint(keys, rgba, role):
+    names = []
+    for o in bpy.data.objects:
+        if o.type != "MESH" or not any(k in o.name.lower() for k in keys):
+            continue
+        for mat in o.data.materials:
+            if mat and mat.use_nodes:
+                bsdf = next((n for n in mat.node_tree.nodes
+                             if n.type == "BSDF_PRINCIPLED"), None)
+                if bsdf:
+                    bsdf.inputs["Base Color"].default_value = rgba
+        names.append(o.name)
+    print("TINT", role, names)
+
+
+def add_light(kind, loc, energy, size=None):
+    bpy.ops.object.light_add(type=kind, location=loc)
+    light = bpy.context.object
+    light.data.energy = energy
+    if size:
+        light.data.size = size
+    return light
 
 
 try:
@@ -129,6 +172,11 @@ try:
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete()
     human = hs.HumanService.create_human()
+    body = next(o for o in bpy.data.objects if o.type == "MESH" and o.name.lower() == "human")
+
+    set_shape(body, ["shoulder"], 0.8)
+    set_shape(body, ["chest"], 0.6)
+    set_shape(body, ["muscle"], 0.6)
 
     skin = pick(system, ".mhmat", ["toon"])
     if skin:
@@ -138,22 +186,41 @@ try:
         except BaseException as e:
             print("ASSET ERR skin", str(e)[:200])
 
-    attach(hs, human, pick(system, ".mhclo", ["bob01"]), "hair", "hair")
+    attach(hs, human, pick(system, ".mhclo", ["short02", "short01", "short"],
+                           avoid=["bob", "long"]), "hair", "hair")
     attach(hs, human, pick(system, ".mhclo", ["brown", "blue", "eye"],
                            avoid=["brow", "lash"]), "eyes", "eyes")
     attach(hs, human, pick(system, ".mhclo", ["eyebrow001"]), "eyebrows", "eyebrows")
     attach(hs, human, pick(system, ".mhclo", ["teeth_base"]), "teeth", "teeth")
-    attach(hs, human, pick(ASSETS / "pants01", ".mhclo", ["pants"]), "clothes", "pants")
-    attach(hs, human, pick(ASSETS / "shirts01", ".mhclo", ["long", "shirt", "tee"]),
-           "clothes", "shirt")
-    attach(hs, human, pick(ASSETS / "shoes01", ".mhclo", ["sneaker", "shoe", "boot"],
-                           avoid=["overknee", "floppy", "high"]), "clothes", "shoes")
+    attach(hs, human, pick(ASSETS / "pants01", ".mhclo",
+                           ["jean", "denim", "slim", "straight", "pants"],
+                           avoid=["jogger", "floral"]), "clothes", "pants")
+    attach(hs, human, pick(ASSETS / "shirts01", ".mhclo",
+                           ["tshirt", "t-shirt", "tee", "crew", "shirt"],
+                           avoid=["long", "hood"]), "clothes", "shirt")
+    attach(hs, human, pick(ASSETS / "shoes01", ".mhclo",
+                           ["sneaker", "canvas", "high", "shoe"],
+                           avoid=["overknee", "floppy", "mary", "heel", "boot"]),
+           "clothes", "shoes")
 
     try:
         hs.HumanService.add_builtin_rig(human, "default_no_toes")
         print("RIG default_no_toes")
     except BaseException as e:
         print("RIG ERR", str(e)[:200])
+
+    tint(["shirt", "tee"], BLUE, "shirt blue")
+    tint(["pants", "jean", "denim"], CHARCOAL, "pants charcoal")
+    tint(["shoe", "sneaker"], WHITE, "shoes white")
+    tint(["human"], SKIN, "skin")
+    for mat in body.data.materials:
+        if mat and mat.use_nodes:
+            bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+            if bsdf:
+                for sock in ["Subsurface Weight", "Subsurface Scale"]:
+                    if sock in bsdf.inputs:
+                        bsdf.inputs[sock].default_value = 0.15 if "Weight" in sock else 0.02
+                print("SUBSURFACE on", mat.name)
 
     meshes = [o for o in bpy.data.objects if o.type == "MESH"]
     pts = []
@@ -164,16 +231,24 @@ try:
     center = (mn + mx) / 2
     height = mx.z - mn.z
 
-    bpy.ops.object.light_add(type="SUN", location=(2, -3, 4))
-    bpy.context.object.data.energy = 4
-    bpy.ops.object.light_add(type="AREA", location=(-2, -3, 2))
-    bpy.context.object.data.energy = 400
-    bpy.context.object.data.size = 4
+    watch_mat = bpy.data.materials.new("watch_black")
+    watch_mat.use_nodes = True
+    watch_mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = BLACK
+    bpy.ops.mesh.primitive_cube_add(size=0.03,
+                                    location=(mx.x * 0.9, center.y, mn.z + height * 0.66))
+    watch = bpy.context.object
+    watch.name = "watch_placeholder"
+    watch.data.materials.append(watch_mat)
+    print("WATCH placeholder added")
+
+    add_light("SUN", (2, -3, 4), 3)
+    add_light("AREA", (-3, -3, 2), 150, size=4)
+    add_light("SPOT", (0, 4, 3), 600, size=2)
 
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
-    scene.cycles.samples = 32
+    scene.cycles.samples = 48
     scene.render.resolution_x = 720
     scene.render.resolution_y = 1280
     scene.render.image_settings.file_format = "PNG"
@@ -183,9 +258,9 @@ try:
     cam = bpy.context.object
     cam.data.lens = 85
     scene.camera = cam
-    scene.render.filepath = str((OUT / "presenter_front_v3.png").resolve())
+    scene.render.filepath = str((OUT / "presenter_front_v4.png").resolve())
     bpy.ops.render.render(write_still=True)
-    print("RENDERED presenter_front_v3.png")
+    print("RENDERED presenter_front_v4.png")
 
 except BaseException:
     print("FAILED")
