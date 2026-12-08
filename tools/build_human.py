@@ -135,7 +135,7 @@ def add_light(kind, loc, energy, size=None):
     bpy.ops.object.light_add(type=kind, location=loc)
     light = bpy.context.object
     light.data.energy = energy
-    if size:
+    if size is not None and kind == "AREA":
         light.data.size = size
     return light
 
@@ -188,8 +188,8 @@ try:
 
     attach(hs, human, pick(system, ".mhclo", ["short02", "short01", "short"],
                            avoid=["bob", "long"]), "hair", "hair")
-    attach(hs, human, pick(system, ".mhclo", ["brown", "blue", "eye"],
-                           avoid=["brow", "lash"]), "eyes", "eyes")
+    attach(hs, human, pick(system, ".mhclo", ["high-poly", "low-poly"],
+                           avoid=["teeth", "tongue", "brow", "lash"]), "eyes", "eyes")
     attach(hs, human, pick(system, ".mhclo", ["eyebrow001"]), "eyebrows", "eyebrows")
     attach(hs, human, pick(system, ".mhclo", ["teeth_base"]), "teeth", "teeth")
     attach(hs, human, pick(ASSETS / "pants01", ".mhclo",
@@ -243,7 +243,7 @@ try:
 
     add_light("SUN", (2, -3, 4), 3)
     add_light("AREA", (-3, -3, 2), 150, size=4)
-    add_light("SPOT", (0, 4, 3), 600, size=2)
+    add_light("SPOT", (0, 4, 3), 600)
 
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
