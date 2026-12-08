@@ -20,6 +20,8 @@ ZIP = pathlib.Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 
 PACKS = {
     "system": "https://files2.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "shirts01": "https://files2.makehumancommunity.org/asset_packs/shirts01/shirts01_cc0.zip",
+    "pants01": "https://files2.makehumancommunity.org/asset_packs/pants01/pants01_cc0.zip",
     "shoes01": "https://files2.makehumancommunity.org/asset_packs/shoes01/shoes01_cc0.zip",
 }
 
@@ -71,11 +73,12 @@ def fetch_packs():
         print("PACK", name, sum(1 for _ in dest.rglob("*")), "files")
 
 
-def pick(folders, suffix, prefer, avoid=()):
+def pick_any(prefer, suffix=".mhclo", avoid=()):
     files = []
-    for folder in folders:
-        files += [p for p in folder.rglob(f"*{suffix}")
-                  if not any(a in p.name.lower() for a in avoid)]
+    for folder in ASSETS.iterdir():
+        if folder.is_dir():
+            files += [p for p in folder.rglob(f"*{suffix}")
+                      if not any(a in p.name.lower() for a in avoid)]
     for key in prefer:
         for p in files:
             if key in p.name.lower():
@@ -97,18 +100,15 @@ def attach(hs, human, path, kind, label):
 
 
 def report_face(body):
-    keys = []
-    if body.data.shape_keys:
-        keys = [kb.name for kb in body.data.shape_keys.key_blocks]
-    mouth = [k for k in keys if any(w in k.lower()
-             for w in ["mouth", "jaw", "lip", "viseme", "phon"])]
-    print("MOUTH total shape keys:", len(keys))
-    print("MOUTH matching:", mouth[:80])
+    keys = [kb.name for kb in body.data.shape_keys.key_blocks] if body.data.shape_keys else []
+    print("MOUTH shape keys:", keys)
     for o in bpy.data.objects:
         if o.type == "ARMATURE":
             bones = [b.name for b in o.data.bones]
             print("BONE armature", o.name, "count", len(bones))
-            print("BONE names:", bones[:120])
+            for word in ["head", "jaw", "neck", "mouth", "chin", "skull"]:
+                hits = [b for b in bones if word in b.lower()]
+                print("JAW", word, hits)
 
 
 try:
@@ -138,7 +138,6 @@ try:
 
     fetch_packs()
     system = ASSETS / "system"
-    shoes_pack = ASSETS / "shoes01"
     hs = importlib.import_module(mod_name + ".services.humanservice")
 
     bpy.ops.object.select_all(action="SELECT")
@@ -146,7 +145,11 @@ try:
     human = hs.HumanService.create_human()
     body = next(o for o in bpy.data.objects if o.type == "MESH" and o.name.lower() == "human")
 
-    skin = pick([system], ".mhmat", ["toon"])
+    skin = None
+    for p in system.rglob("*.mhmat"):
+        if "toon" in p.name.lower():
+            skin = p
+            break
     if skin:
         try:
             hs.HumanService.set_character_skin(str(skin), human, skin_type="MAKESKIN")
@@ -154,17 +157,16 @@ try:
         except BaseException as e:
             print("ASSET ERR skin", str(e)[:200])
 
-    attach(hs, human, pick([system], ".mhclo", ["short02", "short01", "short"],
-                           avoid=["bob", "long"]), "hair", "hair")
-    attach(hs, human, pick([system], ".mhclo", ["high-poly", "low-poly"],
-                           avoid=["teeth", "tongue", "brow", "lash"]), "eyes", "eyes")
-    attach(hs, human, pick([system], ".mhclo", ["eyebrow001"]), "eyebrows", "eyebrows")
-    attach(hs, human, pick([system], ".mhclo", ["teeth_base"]), "teeth", "teeth")
-    attach(hs, human, pick([system], ".mhclo", ["cortu_jeans_shorts", "shorts"]),
+    attach(hs, human, pick_any(["short02", "short01"], avoid=["bob", "long"]), "hair", "hair")
+    attach(hs, human, pick_any(["high-poly", "low-poly"], avoid=["teeth", "tongue", "brow", "lash"]),
+           "eyes", "eyes")
+    attach(hs, human, pick_any(["eyebrow001"]), "eyebrows", "eyebrows")
+    attach(hs, human, pick_any(["teeth_base"]), "teeth", "teeth")
+    attach(hs, human, pick_any(["cortu_jeans_shorts", "jeans_shorts", "shorts"]),
            "clothes", "shorts")
-    attach(hs, human, pick([system], ".mhclo", ["toigo_basic_tucked", "t-shirt", "tshirt"],
-                           avoid=["long"]), "clothes", "shirt")
-    attach(hs, human, pick([shoes_pack], ".mhclo", ["mj_"]), "clothes", "shoes")
+    attach(hs, human, pick_any(["toigo_basic_tucked", "t-shirt", "tshirt"], avoid=["long"]),
+           "clothes", "shirt")
+    attach(hs, human, pick_any(["mj_"]), "clothes", "shoes")
 
     try:
         hs.HumanService.add_builtin_rig(human, "default_no_toes")
@@ -175,6 +177,7 @@ try:
     report_face(body)
 
     meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    print("OBJECTS", [o.name for o in meshes])
     pts = []
     for o in meshes:
         pts += [o.matrix_world @ Vector(c) for c in o.bound_box]
@@ -204,9 +207,9 @@ try:
     cam = bpy.context.object
     cam.data.lens = 85
     scene.camera = cam
-    scene.render.filepath = str((OUT / "presenter_front_v8.png").resolve())
+    scene.render.filepath = str((OUT / "presenter_front_v9.png").resolve())
     bpy.ops.render.render(write_still=True)
-    print("RENDERED presenter_front_v8.png")
+    print("RENDERED presenter_front_v9.png")
 
 except BaseException:
     print("FAILED")
