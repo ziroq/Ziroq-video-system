@@ -109,26 +109,30 @@ def set_shape(body, must_any, value):
         return
     hits = []
     for kb in body.data.shape_keys.key_blocks:
-        n = kb.name.lower()
-        if any(m in n for m in must_any):
+        if any(m in kb.name.lower() for m in must_any):
             kb.value = value
             hits.append(kb.name)
     print("SHAPE", must_any[0], value, hits[:8])
 
 
-def tint(keys, rgba, role):
-    names = []
-    for o in bpy.data.objects:
-        if o.type != "MESH" or not any(k in o.name.lower() for k in keys):
-            continue
+def paint(keys, rgba, role, exclude=()):
+    targets = [o for o in bpy.data.objects if o.type == "MESH"
+               and any(k in o.name.lower() for k in keys)
+               and not any(e in o.name.lower() for e in exclude)]
+    for o in targets:
         for mat in o.data.materials:
-            if mat and mat.use_nodes:
-                bsdf = next((n for n in mat.node_tree.nodes
-                             if n.type == "BSDF_PRINCIPLED"), None)
-                if bsdf:
-                    bsdf.inputs["Base Color"].default_value = rgba
-        names.append(o.name)
-    print("TINT", role, names)
+            if not mat or not mat.use_nodes:
+                continue
+            tree = mat.node_tree
+            bsdf = next((n for n in tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+            if not bsdf:
+                continue
+            sock = bsdf.inputs["Base Color"]
+            for link in list(tree.links):
+                if link.to_socket == sock:
+                    tree.links.remove(link)
+            sock.default_value = rgba
+    print("PAINT", role, [o.name for o in targets])
 
 
 def add_light(kind, loc, energy, size=None):
@@ -193,14 +197,14 @@ try:
     attach(hs, human, pick(system, ".mhclo", ["eyebrow001"]), "eyebrows", "eyebrows")
     attach(hs, human, pick(system, ".mhclo", ["teeth_base"]), "teeth", "teeth")
     attach(hs, human, pick(ASSETS / "pants01", ".mhclo",
-                           ["jean", "denim", "slim", "straight", "pants"],
-                           avoid=["jogger", "floral"]), "clothes", "pants")
+                           ["jeans", "cargo", "pants", "trouser"],
+                           avoid=["short", "jogger", "floral", "skirt"]), "clothes", "pants")
     attach(hs, human, pick(ASSETS / "shirts01", ".mhclo",
-                           ["tshirt", "t-shirt", "tee", "crew", "shirt"],
-                           avoid=["long", "hood"]), "clothes", "shirt")
+                           ["t-shirt", "tshirt", "tee", "crew"],
+                           avoid=["long", "hood", "tank", "v-neck", "polo"]), "clothes", "shirt")
     attach(hs, human, pick(ASSETS / "shoes01", ".mhclo",
-                           ["sneaker", "canvas", "high", "shoe"],
-                           avoid=["overknee", "floppy", "mary", "heel", "boot"]),
+                           ["sneaker", "canvas", "high", "trainer", "sport"],
+                           avoid=["mj_", "mary", "floppy", "overknee", "heel", "mule"]),
            "clothes", "shoes")
 
     try:
@@ -209,10 +213,12 @@ try:
     except BaseException as e:
         print("RIG ERR", str(e)[:200])
 
-    tint(["shirt", "tee"], BLUE, "shirt blue")
-    tint(["pants", "jean", "denim"], CHARCOAL, "pants charcoal")
-    tint(["shoe", "sneaker"], WHITE, "shoes white")
-    tint(["human"], SKIN, "skin")
+    paint(["t-shirt", "tshirt", "tee"], BLUE, "shirt blue", exclude=["teeth"])
+    paint(["jeans", "cargo", "pants", "trouser"], CHARCOAL, "pants charcoal", exclude=["short"])
+    paint(["sneaker", "canvas", "high", "trainer", "sport"], WHITE, "shoes white",
+          exclude=["mj_", "mary"])
+    paint(["human"], SKIN, "skin")
+
     for mat in body.data.materials:
         if mat and mat.use_nodes:
             bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
@@ -220,9 +226,9 @@ try:
                 for sock in ["Subsurface Weight", "Subsurface Scale"]:
                     if sock in bsdf.inputs:
                         bsdf.inputs[sock].default_value = 0.15 if "Weight" in sock else 0.02
-                print("SUBSURFACE on", mat.name)
 
     meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    print("OBJECTS", [o.name for o in meshes])
     pts = []
     for o in meshes:
         pts += [o.matrix_world @ Vector(c) for c in o.bound_box]
@@ -234,12 +240,12 @@ try:
     watch_mat = bpy.data.materials.new("watch_black")
     watch_mat.use_nodes = True
     watch_mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = BLACK
-    bpy.ops.mesh.primitive_cube_add(size=0.03,
-                                    location=(mx.x * 0.9, center.y, mn.z + height * 0.66))
+    wrist = Vector((mx.x * 0.97, center.y, mn.z + height * 0.57))
+    bpy.ops.mesh.primitive_cube_add(size=0.035, location=wrist)
     watch = bpy.context.object
     watch.name = "watch_placeholder"
     watch.data.materials.append(watch_mat)
-    print("WATCH placeholder added")
+    print("WATCH at", tuple(round(v, 3) for v in wrist))
 
     add_light("SUN", (2, -3, 4), 3)
     add_light("AREA", (-3, -3, 2), 150, size=4)
@@ -258,9 +264,9 @@ try:
     cam = bpy.context.object
     cam.data.lens = 85
     scene.camera = cam
-    scene.render.filepath = str((OUT / "presenter_front_v4.png").resolve())
+    scene.render.filepath = str((OUT / "presenter_front_v5.png").resolve())
     bpy.ops.render.render(write_still=True)
-    print("RENDERED presenter_front_v4.png")
+    print("RENDERED presenter_front_v5.png")
 
 except BaseException:
     print("FAILED")
