@@ -26,10 +26,7 @@ PACKS = {
     "shoes01": "https://files2.makehumancommunity.org/asset_packs/shoes01/shoes01_cc0.zip",
 }
 
-BLUE = (0.05, 0.25, 0.85, 1.0)
-CHARCOAL = (0.07, 0.07, 0.08, 1.0)
-WHITE = (0.92, 0.92, 0.92, 1.0)
-SKIN = (0.80, 0.56, 0.44, 1.0)
+NAVY = (0.03, 0.08, 0.22, 1.0)
 
 
 def make_zip(src_dir, out_zip, prefix=None):
@@ -79,9 +76,11 @@ def fetch_packs():
         print("PACK", name, sum(1 for _ in dest.rglob("*")), "files")
 
 
-def pick(folder, suffix, prefer, avoid=()):
-    files = [p for p in folder.rglob(f"*{suffix}")
-             if not any(a in p.name.lower() for a in avoid)]
+def pick(folders, suffix, prefer, avoid=()):
+    files = []
+    for folder in folders:
+        files += [p for p in folder.rglob(f"*{suffix}")
+                  if not any(a in p.name.lower() for a in avoid)]
     for key in prefer:
         for p in files:
             if key in p.name.lower():
@@ -114,10 +113,9 @@ def set_shape(body, must_any, value):
     print("SHAPE", must_any[0], value, hits[:8])
 
 
-def paint(keys, rgba, role, exclude=()):
+def tint_multiply(keys, rgba, role):
     targets = [o for o in bpy.data.objects if o.type == "MESH"
-               and any(k in o.name.lower() for k in keys)
-               and not any(e in o.name.lower() for e in exclude)]
+               and any(k in o.name.lower() for k in keys)]
     for o in targets:
         for mat in o.data.materials:
             if not mat or not mat.use_nodes:
@@ -127,79 +125,30 @@ def paint(keys, rgba, role, exclude=()):
             if not bsdf:
                 continue
             sock = bsdf.inputs["Base Color"]
+            src = None
             for link in list(tree.links):
                 if link.to_socket == sock:
+                    src = link.from_socket
                     tree.links.remove(link)
-            sock.default_value = rgba
-    print("PAINT", role, [o.name for o in targets])
+            mix = tree.nodes.new("ShaderNodeMixRGB")
+            mix.blend_type = "MULTIPLY"
+            mix.inputs["Fac"].default_value = 1.0
+            mix.inputs["Color2"].default_value = rgba
+            if src is not None:
+                tree.links.new(src, mix.inputs["Color1"])
+            else:
+                mix.inputs["Color1"].default_value = (1, 1, 1, 1)
+            tree.links.new(mix.outputs["Color"], sock)
+    print("TINT", role, [o.name for o in targets])
 
 
-def material(name, rgba, metallic=0.0, roughness=0.5):
-    mat = bpy.data.materials.new(name)
-    mat.use_nodes = True
-    bsdf = mat.node_tree.nodes["Principled BSDF"]
-    bsdf.inputs["Base Color"].default_value = rgba
-    bsdf.inputs["Metallic"].default_value = metallic
-    bsdf.inputs["Roughness"].default_value = roughness
-    return mat
-
-
-def add(obj, mat):
-    obj.data.materials.append(mat)
-    return obj
-
-
-def build_watch(wrist, H):
-    steel = material("watch_steel", (0.75, 0.75, 0.78, 1), metallic=1.0, roughness=0.18)
-    dial = material("watch_dial", (0.02, 0.05, 0.10, 1), roughness=0.35)
-    white = material("watch_white", (0.95, 0.95, 0.95, 1), roughness=0.3)
-    strap = material("watch_strap", (0.02, 0.02, 0.02, 1), roughness=0.7)
-
-    case_r = H * 0.028
-    depth = case_r * 0.30
-    front = wrist + Vector((0, -case_r * 0.9, 0))
-    face_rot = (math.radians(90), 0, 0)
-
-    bpy.ops.mesh.primitive_torus_add(major_radius=H * 0.031, minor_radius=H * 0.0095,
-                                     location=wrist, rotation=(0, math.radians(90), 0))
-    add(bpy.context.object, strap).name = "watch_strap"
-
-    bpy.ops.mesh.primitive_cylinder_add(radius=case_r, depth=depth, location=front, rotation=face_rot)
-    add(bpy.context.object, steel).name = "watch_case"
-
-    bpy.ops.mesh.primitive_torus_add(major_radius=case_r, minor_radius=case_r * 0.13,
-                                     location=front, rotation=face_rot)
-    add(bpy.context.object, steel).name = "watch_bezel"
-
-    bpy.ops.mesh.primitive_cylinder_add(radius=case_r * 0.88, depth=depth * 0.2,
-                                        location=front + Vector((0, -depth * 0.45, 0)), rotation=face_rot)
-    add(bpy.context.object, dial).name = "watch_dial"
-
-    for i in range(12):
-        a = math.radians(i * 30)
-        p = front + Vector((math.cos(a) * case_r * 0.72, -depth * 0.6, math.sin(a) * case_r * 0.72))
-        bpy.ops.mesh.primitive_cube_add(size=1, location=p)
-        m = bpy.context.object
-        m.scale = (case_r * 0.05, depth * 0.1, case_r * 0.16)
-        m.rotation_euler = (0, -a, 0)
-        add(m, white).name = f"watch_marker_{i}"
-
-    for name, length, width, ang in [("hour", 0.45, 0.07, math.radians(300)),
-                                     ("minute", 0.75, 0.05, math.radians(60))]:
-        L = case_r * length
-        bpy.ops.mesh.primitive_cube_add(size=1)
-        h = bpy.context.object
-        h.scale = (case_r * width, depth * 0.1, L / 2)
-        h.rotation_euler = (0, ang, 0)
-        h.location = front + Vector((math.sin(ang) * L / 2, -depth * 0.8, math.cos(ang) * L / 2))
-        add(h, white).name = f"watch_{name}_hand"
-
-    bpy.ops.mesh.primitive_cylinder_add(radius=case_r * 0.09, depth=case_r * 0.22,
-                                        location=front + Vector((case_r * 1.02, 0, 0)),
-                                        rotation=(0, math.radians(90), 0))
-    add(bpy.context.object, steel).name = "watch_crown"
-
-    print("WATCH built at", tuple(round(v, 3) for v in front), "case radius", round(case_r, 4))
+def add_light(kind, loc, energy, size=None):
+    bpy.ops.object.light_add(type=kind, location=loc)
+    light = bpy.context.object
+    light.data.energy = energy
+    if size is not None and kind == "AREA":
+        light.data.size = size
+    return light
 
 
 try:
@@ -229,6 +178,8 @@ try:
 
     fetch_packs()
     system = ASSETS / "system"
+    shoes_pack = ASSETS / "shoes01"
+    pants_pack = ASSETS / "pants01"
     hs = importlib.import_module(mod_name + ".services.humanservice")
 
     bpy.ops.object.select_all(action="SELECT")
@@ -240,7 +191,7 @@ try:
     set_shape(body, ["chest"], 0.6)
     set_shape(body, ["muscle"], 0.6)
 
-    skin = pick(system, ".mhmat", ["toon"])
+    skin = pick([system], ".mhmat", ["toon"])
     if skin:
         try:
             hs.HumanService.set_character_skin(str(skin), human, skin_type="MAKESKIN")
@@ -248,21 +199,21 @@ try:
         except BaseException as e:
             print("ASSET ERR skin", str(e)[:200])
 
-    attach(hs, human, pick(system, ".mhclo", ["short02", "short01", "short"],
+    attach(hs, human, pick([system], ".mhclo", ["short02", "short01", "short"],
                            avoid=["bob", "long"]), "hair", "hair")
-    attach(hs, human, pick(system, ".mhclo", ["high-poly", "low-poly"],
+    attach(hs, human, pick([system], ".mhclo", ["high-poly", "low-poly"],
                            avoid=["teeth", "tongue", "brow", "lash"]), "eyes", "eyes")
-    attach(hs, human, pick(system, ".mhclo", ["eyebrow001"]), "eyebrows", "eyebrows")
-    attach(hs, human, pick(system, ".mhclo", ["teeth_base"]), "teeth", "teeth")
-    attach(hs, human, pick(ASSETS / "pants01", ".mhclo",
-                           ["jeans", "cargo", "pants", "trouser"],
-                           avoid=["short", "jogger", "floral", "skirt"]), "clothes", "pants")
-    attach(hs, human, pick(ASSETS / "shirts01", ".mhclo",
+    attach(hs, human, pick([system], ".mhclo", ["eyebrow001"]), "eyebrows", "eyebrows")
+    attach(hs, human, pick([system], ".mhclo", ["teeth_base"]), "teeth", "teeth")
+    attach(hs, human, pick([pants_pack], ".mhclo", ["cargo", "jeans", "pants"],
+                           avoid=["short", "jogger", "floral", "skirt"]), "clothes", "trousers")
+    attach(hs, human, pick([ASSETS / "shirts01"], ".mhclo",
                            ["t-shirt", "tshirt", "tee", "crew"],
                            avoid=["long", "hood", "tank", "v-neck", "polo"]), "clothes", "shirt")
-    attach(hs, human, pick(ASSETS / "shoes01", ".mhclo",
-                           ["sneaker", "canvas", "high", "trainer", "sport"],
-                           avoid=["mj_", "mary", "floppy", "overknee", "heel", "mule"]),
+    attach(hs, human, pick([shoes_pack, system], ".mhclo",
+                           ["sneaker", "canvas", "high", "trainer", "sport",
+                            "shoes02", "shoes04", "shoes03", "shoes05", "shoes06"],
+                           avoid=["mj", "mary", "floppy", "overknee", "heel", "mule", "boot", "sandal"]),
            "clothes", "shoes")
 
     try:
@@ -271,11 +222,7 @@ try:
     except BaseException as e:
         print("RIG ERR", str(e)[:200])
 
-    paint(["t-shirt", "tshirt", "tee"], BLUE, "shirt blue", exclude=["teeth"])
-    paint(["jeans", "cargo", "pants", "trouser"], CHARCOAL, "pants charcoal", exclude=["short"])
-    paint(["sneaker", "canvas", "high", "trainer", "sport"], WHITE, "shoes white",
-          exclude=["mj_", "mary"])
-    paint(["human"], SKIN, "skin")
+    tint_multiply(["cargo", "jeans", "pants", "trouser"], NAVY, "trousers navy")
 
     for mat in body.data.materials:
         if mat and mat.use_nodes:
@@ -286,6 +233,7 @@ try:
                         bsdf.inputs[sock].default_value = 0.15 if "Weight" in sock else 0.02
 
     meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    print("OBJECTS", [o.name for o in meshes])
     pts = []
     for o in meshes:
         pts += [o.matrix_world @ Vector(c) for c in o.bound_box]
@@ -294,22 +242,9 @@ try:
     center = (mn + mx) / 2
     H = mx.z - mn.z
 
-    arm_pts = [v for v in (body.matrix_world @ vert.co for vert in body.data.vertices)
-               if mx.x - 0.20 * H <= v.x <= mx.x - 0.12 * H and v.z > center.z]
-    if arm_pts:
-        wrist = sum(arm_pts, Vector()) / len(arm_pts)
-    else:
-        wrist = Vector((mx.x * 0.9, center.y, mn.z + H * 0.57))
-    print("WRIST", tuple(round(v, 3) for v in wrist), "from", len(arm_pts), "vertices")
-    build_watch(wrist, H)
-
-    bpy.ops.object.light_add(type="SUN", location=(2, -3, 4))
-    bpy.context.object.data.energy = 3
-    bpy.ops.object.light_add(type="AREA", location=(-3, -3, 2))
-    bpy.context.object.data.energy = 150
-    bpy.context.object.data.size = 4
-    bpy.ops.object.light_add(type="SPOT", location=(0, 4, 3))
-    bpy.context.object.data.energy = 600
+    add_light("SUN", (2, -3, 4), 3)
+    add_light("AREA", (-3, -3, 2), 150, size=4)
+    add_light("SPOT", (0, 4, 3), 600)
 
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
@@ -324,9 +259,9 @@ try:
     cam = bpy.context.object
     cam.data.lens = 85
     scene.camera = cam
-    scene.render.filepath = str((OUT / "presenter_front_v6.png").resolve())
+    scene.render.filepath = str((OUT / "presenter_front_v7.png").resolve())
     bpy.ops.render.render(write_still=True)
-    print("RENDERED presenter_front_v6.png")
+    print("RENDERED presenter_front_v7.png")
 
 except BaseException:
     print("FAILED")
