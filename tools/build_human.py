@@ -20,13 +20,8 @@ ZIP = pathlib.Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 
 PACKS = {
     "system": "https://files2.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
-    "skins01": "https://files2.makehumancommunity.org/asset_packs/skins01/skins01_cc0.zip",
-    "pants01": "https://files2.makehumancommunity.org/asset_packs/pants01/pants01_cc0.zip",
-    "shirts01": "https://files2.makehumancommunity.org/asset_packs/shirts01/shirts01_cc0.zip",
     "shoes01": "https://files2.makehumancommunity.org/asset_packs/shoes01/shoes01_cc0.zip",
 }
-
-NAVY = (0.03, 0.08, 0.22, 1.0)
 
 
 def make_zip(src_dir, out_zip, prefix=None):
@@ -101,54 +96,19 @@ def attach(hs, human, path, kind, label):
         print("ASSET ERR", label, str(e)[:200])
 
 
-def set_shape(body, must_any, value):
-    if body.data.shape_keys is None:
-        print("SHAPE none")
-        return
-    hits = []
-    for kb in body.data.shape_keys.key_blocks:
-        if any(m in kb.name.lower() for m in must_any):
-            kb.value = value
-            hits.append(kb.name)
-    print("SHAPE", must_any[0], value, hits[:8])
-
-
-def tint_multiply(keys, rgba, role):
-    targets = [o for o in bpy.data.objects if o.type == "MESH"
-               and any(k in o.name.lower() for k in keys)]
-    for o in targets:
-        for mat in o.data.materials:
-            if not mat or not mat.use_nodes:
-                continue
-            tree = mat.node_tree
-            bsdf = next((n for n in tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
-            if not bsdf:
-                continue
-            sock = bsdf.inputs["Base Color"]
-            src = None
-            for link in list(tree.links):
-                if link.to_socket == sock:
-                    src = link.from_socket
-                    tree.links.remove(link)
-            mix = tree.nodes.new("ShaderNodeMixRGB")
-            mix.blend_type = "MULTIPLY"
-            mix.inputs["Fac"].default_value = 1.0
-            mix.inputs["Color2"].default_value = rgba
-            if src is not None:
-                tree.links.new(src, mix.inputs["Color1"])
-            else:
-                mix.inputs["Color1"].default_value = (1, 1, 1, 1)
-            tree.links.new(mix.outputs["Color"], sock)
-    print("TINT", role, [o.name for o in targets])
-
-
-def add_light(kind, loc, energy, size=None):
-    bpy.ops.object.light_add(type=kind, location=loc)
-    light = bpy.context.object
-    light.data.energy = energy
-    if size is not None and kind == "AREA":
-        light.data.size = size
-    return light
+def report_face(body):
+    keys = []
+    if body.data.shape_keys:
+        keys = [kb.name for kb in body.data.shape_keys.key_blocks]
+    mouth = [k for k in keys if any(w in k.lower()
+             for w in ["mouth", "jaw", "lip", "viseme", "phon"])]
+    print("MOUTH total shape keys:", len(keys))
+    print("MOUTH matching:", mouth[:80])
+    for o in bpy.data.objects:
+        if o.type == "ARMATURE":
+            bones = [b.name for b in o.data.bones]
+            print("BONE armature", o.name, "count", len(bones))
+            print("BONE names:", bones[:120])
 
 
 try:
@@ -179,17 +139,12 @@ try:
     fetch_packs()
     system = ASSETS / "system"
     shoes_pack = ASSETS / "shoes01"
-    pants_pack = ASSETS / "pants01"
     hs = importlib.import_module(mod_name + ".services.humanservice")
 
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete()
     human = hs.HumanService.create_human()
     body = next(o for o in bpy.data.objects if o.type == "MESH" and o.name.lower() == "human")
-
-    set_shape(body, ["shoulder"], 0.8)
-    set_shape(body, ["chest"], 0.6)
-    set_shape(body, ["muscle"], 0.6)
 
     skin = pick([system], ".mhmat", ["toon"])
     if skin:
@@ -205,16 +160,11 @@ try:
                            avoid=["teeth", "tongue", "brow", "lash"]), "eyes", "eyes")
     attach(hs, human, pick([system], ".mhclo", ["eyebrow001"]), "eyebrows", "eyebrows")
     attach(hs, human, pick([system], ".mhclo", ["teeth_base"]), "teeth", "teeth")
-    attach(hs, human, pick([pants_pack], ".mhclo", ["cargo", "jeans", "pants"],
-                           avoid=["short", "jogger", "floral", "skirt"]), "clothes", "trousers")
-    attach(hs, human, pick([ASSETS / "shirts01"], ".mhclo",
-                           ["t-shirt", "tshirt", "tee", "crew"],
-                           avoid=["long", "hood", "tank", "v-neck", "polo"]), "clothes", "shirt")
-    attach(hs, human, pick([shoes_pack, system], ".mhclo",
-                           ["sneaker", "canvas", "high", "trainer", "sport",
-                            "shoes02", "shoes04", "shoes03", "shoes05", "shoes06"],
-                           avoid=["mj", "mary", "floppy", "overknee", "heel", "mule", "boot", "sandal"]),
-           "clothes", "shoes")
+    attach(hs, human, pick([system], ".mhclo", ["cortu_jeans_shorts", "shorts"]),
+           "clothes", "shorts")
+    attach(hs, human, pick([system], ".mhclo", ["toigo_basic_tucked", "t-shirt", "tshirt"],
+                           avoid=["long"]), "clothes", "shirt")
+    attach(hs, human, pick([shoes_pack], ".mhclo", ["mj_"]), "clothes", "shoes")
 
     try:
         hs.HumanService.add_builtin_rig(human, "default_no_toes")
@@ -222,18 +172,9 @@ try:
     except BaseException as e:
         print("RIG ERR", str(e)[:200])
 
-    tint_multiply(["cargo", "jeans", "pants", "trouser"], NAVY, "trousers navy")
-
-    for mat in body.data.materials:
-        if mat and mat.use_nodes:
-            bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
-            if bsdf:
-                for sock in ["Subsurface Weight", "Subsurface Scale"]:
-                    if sock in bsdf.inputs:
-                        bsdf.inputs[sock].default_value = 0.15 if "Weight" in sock else 0.02
+    report_face(body)
 
     meshes = [o for o in bpy.data.objects if o.type == "MESH"]
-    print("OBJECTS", [o.name for o in meshes])
     pts = []
     for o in meshes:
         pts += [o.matrix_world @ Vector(c) for c in o.bound_box]
@@ -242,9 +183,13 @@ try:
     center = (mn + mx) / 2
     H = mx.z - mn.z
 
-    add_light("SUN", (2, -3, 4), 3)
-    add_light("AREA", (-3, -3, 2), 150, size=4)
-    add_light("SPOT", (0, 4, 3), 600)
+    bpy.ops.object.light_add(type="SUN", location=(2, -3, 4))
+    bpy.context.object.data.energy = 3
+    bpy.ops.object.light_add(type="AREA", location=(-3, -3, 2))
+    bpy.context.object.data.energy = 150
+    bpy.context.object.data.size = 4
+    bpy.ops.object.light_add(type="SPOT", location=(0, 4, 3))
+    bpy.context.object.data.energy = 600
 
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
@@ -259,9 +204,9 @@ try:
     cam = bpy.context.object
     cam.data.lens = 85
     scene.camera = cam
-    scene.render.filepath = str((OUT / "presenter_front_v7.png").resolve())
+    scene.render.filepath = str((OUT / "presenter_front_v8.png").resolve())
     bpy.ops.render.render(write_still=True)
-    print("RENDERED presenter_front_v7.png")
+    print("RENDERED presenter_front_v8.png")
 
 except BaseException:
     print("FAILED")
