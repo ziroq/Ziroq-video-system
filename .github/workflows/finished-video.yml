@@ -27,9 +27,11 @@ jobs:
         run: python tools/build_finished.py
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: finished-video
           path: |
             out/episode.mp4
             out/thumbnail.png
-            out/capture.json
+            out/capture/
+          if-no-files-found: ignore
