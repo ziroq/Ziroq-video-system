@@ -1,0 +1,37 @@
+name: analyze-video
+
+on:
+  workflow_dispatch:
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ffmpeg and OCR
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg tesseract-ocr
+
+      - name: Install Python packages
+        run: pip install faster-whisper gdown
+
+      - name: Download the video from Google Drive
+        run: |
+          mkdir -p inputs
+          gdown --fuzzy "https://drive.google.com/file/d/1puTIBnCkbGNAI0NvrV8Tqf16d4NlPy4z/view?usp=drivesdk" -O inputs/video.mp4
+          ls -la inputs/video.mp4
+
+      - name: Analyze the video
+        run: python tools/analyze_video.py
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: analysis
+          path: out/analysis/skeleton.json
+          if-no-files-found: ignore
