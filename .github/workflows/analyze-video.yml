@@ -6,7 +6,7 @@ on:
 jobs:
   analyze:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 
@@ -18,7 +18,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg tesseract-ocr
 
       - name: Install Python packages
-        run: pip install faster-whisper gdown
+        run: pip install faster-whisper gdown numpy pillow
 
       - name: Download the video from Google Drive
         run: |
@@ -27,11 +27,13 @@ jobs:
           ls -la inputs/video.mp4
 
       - name: Analyze the video
-        run: python tools/analyze_video.py
+        run: python tools/analyze_engine.py
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: analysis
-          path: out/analysis/skeleton.json
+          path: |
+            out/analysis/*.json
+            out/analysis/summary.md
           if-no-files-found: ignore
