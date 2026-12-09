@@ -498,5 +498,19 @@ def main():
     for name, ok, detail in checks:
         print("CHECK", name, "PASS" if ok else "FAIL", "-", detail)
 
-    lines = ["# Analysis summary", f"- Duration: {meta['duration']:.1f} s",
-             f"- Shots: {len(shots)}, media
+        lines = ["# Analysis summary", f"- Duration: {meta['duration']:.1f} s",
+             f"- Shots: {len(shots)}, median {pacing(shots).get('median_shot_s')} s",
+             f"- Hook: {jobs['hook_number']}",
+             f"- Confirmed stake ladder: {[r['value'] for r in jobs['stake_records_confirmed']]}",
+             f"- Payoff: {jobs['payoff_number']}",
+             f"- End card starts at: {jobs['end_card_start']} s",
+             f"- Thumbnail words read: {[w['text'] for w in thumb.get('text', [])]}",
+             "", "## Checks"]
+    lines += [f"- {n}: {'PASS' if ok else 'FAIL'} ({d})" for n, ok, d in checks]
+    lines += ["", "Every item is labeled observed or inferred. See verify.md for checkpoints."]
+    (OUT / "summary.md").write_text("\n".join(lines), encoding="utf-8")
+    print("WROTE out/analysis/ (skeleton.json, report_A_thumbnail.json, report_B_video.json, summary.md, verify.md)")
+
+
+if __name__ == "__main__":
+    main()
