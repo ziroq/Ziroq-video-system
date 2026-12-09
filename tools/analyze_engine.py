@@ -16,7 +16,7 @@ VID = IN / "video.mp4"
 THUMB = IN / "thumbnail.png"
 TITLE = IN / "title.txt"
 SR, WIN, FPS_SAMPLE = 16000, 0.05, 2
-END_RE = re.compile(r"subscribe|follow|link below|next video|check out", re.I)
+END_RE = re.compile(r"subscribe|follow|link below|next video", re.I)
 NUM_RE = re.compile(
     r"(?P<dollar>\$)?(?P<num>\d[\d,]*(?:\.\d+)?)"
     r"(?P<space>\s?)(?P<unit>million|billion|thousand|[MmKkBb])?(?![A-Za-z])")
@@ -133,8 +133,8 @@ def annotate_shots(shots, rows):
         s["evidence"] = "observed-frames"
 
 
-def ocr_tsv(path, min_conf=60):
-    r = sh(["tesseract", str(path), "stdout", "--psm", "11", "tsv"])
+def ocr_tsv(path, min_conf=60, psm="11"):
+    r = sh(["tesseract", str(path), "stdout", "--psm", psm, "tsv"])
     words = []
     for ln in r.stdout.splitlines()[1:]:
         cols = ln.split("\t")
@@ -159,24 +159,26 @@ def thumb_words():
     if not THUMB.exists():
         return []
     im = Image.open(THUMB).convert("L")
-    big = (im.width * 2, im.height * 2)
+    w, h = im.size
+    big = im.resize((w * 3, h * 3), Image.LANCZOS)
     variants = {
-        "gray": im.resize(big, Image.LANCZOS),
-        "bright_text": ImageOps.invert(im.point(lambda p: 255 if p > 200 else 0)).resize(big, Image.NEAREST),
-        "dark_text": ImageOps.invert(im.point(lambda p: 255 if p < 60 else 0)).resize(big, Image.NEAREST),
+        "gray": big,
+        "white_text": ImageOps.invert(big.point(lambda p: 255 if p > 190 else 0)),
+        "dark_text": ImageOps.invert(big.point(lambda p: 255 if p < 70 else 0)),
     }
     found, seen = [], set()
     for name, v in variants.items():
         path = OUT / f"thumb_{name}.png"
         v.save(path)
-        for w in ocr_tsv(path, min_conf=50):
-            key = (w["text"].lower(), w["box"][0] // 40, w["box"][1] // 40)
-            if key in seen:
-                continue
-            seen.add(key)
-            b = w["box"]
-            found.append({"text": w["text"], "conf": w["conf"], "variant": name,
-                          "box": [b[0] // 2, b[1] // 2, b[2] // 2, b[3] // 2]})
+        for psm in ("11", "6"):
+            for w_ in ocr_tsv(path, min_conf=45, psm=psm):
+                key = (w_["text"].lower(), w_["box"][0] // 60, w_["box"][1] // 60)
+                if key in seen:
+                    continue
+                seen.add(key)
+                b = w_["box"]
+                found.append({"text": w_["text"], "conf": w_["conf"], "variant": name, "psm": psm,
+                              "box": [b[0] // 3, b[1] // 3, b[2] // 3, b[3] // 3]})
     return found
 
 
@@ -190,9 +192,12 @@ def build_text_events(rows):
             continue
         text = " ".join(w["text"] for w in words)
         conf = float(np.mean([w["conf"] for w in words])) / 100
-        same = (events and r["t"] - events[-1]["end"] <= 1.5 and
-                len(set(text.lower().split()) & set(events[-1]["text"].lower().split())) /
-                max(1, len(set(text.lower().split()) | set(events[-1]["text"].lower().split()))) >= 0.6)
+        toks_new = set(text.lower().split())
+        same = False
+        if events and r["t"] - events[-1]["end"] <= 1.5:
+            toks_old = set(events[-1]["text"].lower().split())
+            union = max(1, len(toks_new | toks_old))
+            same = len(toks_new & toks_old) / union >= 0.6
         if same:
             events[-1]["end"] = round(r["t"] + 0.5, 2)
             events[-1]["conf"] = round(max(events[-1]["conf"], conf), 2)
@@ -307,7 +312,7 @@ def thumbnail_report(words):
     regions = {"left": gray[:, :third], "center": gray[:, third:2 * third], "right": gray[:, 2 * third:]}
     colors = im.quantize(colors=5).convert("RGB").getcolors(maxcolors=10000) or []
     top = sorted(colors, reverse=True)[:5]
-    text = [{"text": x["text"], "variant": x["variant"], "conf": x["conf"],
+    text = [{"text": x["text"], "variant": x["variant"], "psm": x["psm"], "conf": x["conf"],
              "x_rel": round(x["box"][0] / w, 3), "y_rel": round(x["box"][1] / h, 3),
              "height_rel": round(x["box"][3] / h, 3)} for x in words]
     return {"status": "ok", "size": [w, h],
@@ -319,46 +324,44 @@ def thumbnail_report(words):
             "evidence": "observed-image"}
 
 
-def label_jobs(text_events, speech):
+def label_jobs(text_events, speech, duration):
+    cutoff = duration * 0.85
     nums = []
-    for e in text_events:
-        for n in e["numbers"]:
-            if n["kind"] == "amount":
-                nums.append({"t": e["start"], "source": "onscreen", "raw": n["raw"], "value": n["value"]})
     for s in speech:
         for n in s["numbers"]:
             if n["kind"] == "amount":
                 nums.append({"t": s["start"], "source": "speech", "raw": n["raw"],
                              "value": n["value"], "speech_prob": s["prob"]})
     nums.sort(key=lambda x: x["t"])
-    end_hits = [e["start"] for e in text_events if END_RE.search(e["text"])]
-    end_hits += [s["start"] for s in speech if END_RE.search(s["text"])]
+    onscreen = []
+    for e in text_events:
+        for n in e["numbers"]:
+            if n["kind"] == "amount":
+                onscreen.append({"t": e["start"], "source": "onscreen", "raw": n["raw"], "value": n["value"]})
+    end_hits = [e["start"] for e in text_events if END_RE.search(e["text"]) and e["start"] >= cutoff]
+    end_hits += [s["start"] for s in speech if END_RE.search(s["text"]) and s["start"] >= cutoff]
     end_start = min(end_hits) if end_hits else None
     body = [n for n in nums if end_start is None or n["t"] < end_start]
 
+    records, top = [], None
+    for n in body:
+        if top is None or n["value"] > top:
+            records.append(n)
+            top = n["value"]
+
     counts = {}
     for n in body:
-        counts.setdefault(n["value"], []).append(n)
-    confirmed = {v for v, ns in counts.items()
-                 if len(ns) >= 2 or any(x["source"] == "onscreen" for x in ns)}
+        counts.setdefault(n["value"], []).append(n["t"])
+    callbacks = [{"value": v, "times": ts} for v, ts in counts.items() if len(ts) >= 2]
 
-    def records(seq):
-        out, top = [], None
-        for n in seq:
-            if top is None or n["value"] > top:
-                out.append(n)
-                top = n["value"]
-        return out
-
-    all_rec = records(body)
-    conf_rec = records([n for n in body if n["value"] in confirmed])
-    hook = next((n for n in body if n["t"] <= 5.0 and n["value"] in confirmed), None)
-    callbacks = [{"value": v, "times": [x["t"] for x in ns]}
-                 for v, ns in counts.items() if len(ns) >= 2]
-    return {"numbers_timeline": nums, "end_card_start": end_start,
-            "stake_records_all": all_rec, "stake_records_confirmed": conf_rec,
-            "callbacks": callbacks, "hook_number": hook,
-            "payoff_number": conf_rec[-1] if conf_rec else None,
+    first_line = speech[0] if speech else None
+    hook_number = next((n for n in body if n["t"] <= 8.0), None)
+    payoff = max(body, key=lambda x: x["value"]) if body else None
+    return {"numbers_timeline": nums, "onscreen_numbers": onscreen, "end_card_start": end_start,
+            "end_card_search_from": round(cutoff, 2),
+            "hook_line": first_line, "hook_number": hook_number,
+            "stake_records": records, "callbacks": callbacks,
+            "payoff_number": payoff,
             "label": "inferred from rules; verify each one at its checkpoint"}
 
 
@@ -374,14 +377,16 @@ def title_report(speech, text_events, thumb):
             "status": "ok" if title else "missing inputs/title.txt"}
 
 
-def pick_checkpoints(jobs):
+def pick_checkpoints(jobs, speech):
     picks = []
-    if jobs["hook_number"]:
-        picks.append(("hook", jobs["hook_number"]["t"]))
-    for r in jobs["stake_records_confirmed"][:6]:
+    if speech:
+        picks.append(("hook", speech[0]["start"]))
+    for r in jobs["stake_records"][:6]:
         picks.append(("stake", r["t"]))
     if jobs["payoff_number"]:
         picks.append(("payoff", jobs["payoff_number"]["t"]))
+    if jobs["end_card_start"] is not None:
+        picks.append(("endcard", jobs["end_card_start"]))
     picks.append(("start", 0.5))
     seen, out = set(), []
     for label, t in picks:
@@ -389,7 +394,7 @@ def pick_checkpoints(jobs):
         if k not in seen:
             seen.add(k)
             out.append((label, t))
-    return out[:12]
+    return out[:14]
 
 
 def extract_checkpoint(label, t):
@@ -403,34 +408,41 @@ def write_verify(checkpoints, text_events, speech):
     lines = ["# Checkpoints to verify by watching", ""]
     for label, t, path in checkpoints:
         near_text = [e["text"] for e in text_events if abs(e["start"] - t) <= 1.5]
-        near_speech = [s["text"] for s in speech if abs(s["start"] - t) <= 1.5]
+        near_speech = [s["text"] for s in speech if abs(s["start"] - t) <= 2.0]
         lines.append(f"## {label} at {t:.2f} s")
-        lines.append(f"- Frame file: {path.name}")
+        lines.append(f"- Frame file: checkpoints/{path.name}")
         lines.append(f"- On-screen text nearby: {near_text or 'none detected'}")
         lines.append(f"- Speech nearby: {near_speech or 'none detected'}")
         lines.append("")
     (OUT / "verify.md").write_text("\n".join(lines), encoding="utf-8")
 
 
-def run_checks(jobs, title, thumb, end_detected, sound, silences_strict, shots):
+def run_checks(jobs, title, thumb, speech, shots, duration, sound, sil_strict):
     results = []
-    all_vals = [n["value"] for n in jobs["numbers_timeline"]]
-    results.append(("numbers_in_range", all(v <= 1e11 for v in all_vals),
-                    f"max parsed amount {max(all_vals) if all_vals else 0}"))
-    results.append(("thumbnail_text_found", len(thumb.get("text", [])) > 0,
-                    f"{len(thumb.get('text', []))} words read from thumbnail"))
-    rec = [r["value"] for r in jobs["stake_records_confirmed"]]
-    results.append(("stake_ladder_rising", rec == sorted(rec) and len(rec) >= 2,
-                    f"confirmed ladder {rec}"))
-    results.append(("end_card_detected", end_detected,
-                    f"end card starts at {jobs['end_card_start']} s"))
-    title_ok = all(c["spoken"] or c["on_screen"] for c in title.get("checks", [])) if title.get("checks") else False
-    results.append(("title_numbers_found", title_ok,
-                    f"title checks {title.get('checks')}"))
-    results.append(("shots_detected", len(shots) > 20,
-                    f"{len(shots)} shots"))
-    results.append(("silence_measured", True,
-                    f"strict -45 dB silences: {len(silences_strict)}, sound candidates: {len(sound)}"))
+    amounts = [n["value"] for n in jobs["numbers_timeline"]]
+    results.append(("numbers_in_range", all(v <= 1e11 for v in amounts),
+                    f"max parsed amount {max(amounts) if amounts else 0}"))
+    results.append(("speech_amounts_found", len(amounts) >= 2,
+                    f"{len(amounts)} spoken amounts"))
+    rec = [r["value"] for r in jobs["stake_records"]]
+    results.append(("stake_ladder_rising", len(rec) >= 2 and rec == sorted(rec),
+                    f"ladder {rec}"))
+    payoff = jobs["payoff_number"]["value"] if jobs["payoff_number"] else None
+    results.append(("payoff_is_top_stake", payoff is not None and payoff == max(amounts),
+                    f"payoff {payoff}, max {max(amounts) if amounts else None}"))
+    end = jobs["end_card_start"]
+    results.append(("end_card_in_last_15_percent", end is not None and end >= duration * 0.85,
+                    f"end card at {end} s, searched from {jobs['end_card_search_from']} s"))
+    words = thumb.get("text", [])
+    results.append(("thumbnail_text_found", len(words) >= 1,
+                    f"{len(words)} words read from thumbnail"))
+    title_ok = bool(title.get("checks")) and all(c["spoken"] for c in title["checks"])
+    results.append(("title_numbers_spoken", title_ok, f"title checks {title.get('checks')}"))
+    results.append(("hook_is_first_spoken_line", bool(speech) and speech[0]["start"] <= 3.0,
+                    f"first spoken line at {speech[0]['start'] if speech else None} s"))
+    results.append(("shots_detected", len(shots) > 20, f"{len(shots)} shots"))
+    results.append(("audio_measured", True,
+                    f"strict -45 dB silences {len(sil_strict)}, sound candidates {len(sound)}"))
     return results
 
 
@@ -461,12 +473,11 @@ def main():
     thumb = thumbnail_report(thumb_words())
     print("THUMB_TEXT", [w["text"] for w in thumb.get("text", [])])
 
-    jobs = label_jobs(text_events, speech)
+    jobs = label_jobs(text_events, speech, meta["duration"])
     title = title_report(speech, text_events, thumb)
-    end_detected = jobs["end_card_start"] is not None
 
     checkpoints = []
-    for label, t in pick_checkpoints(jobs):
+    for label, t in pick_checkpoints(jobs, speech):
         checkpoints.append((label, t, extract_checkpoint(label, t)))
     write_verify(checkpoints, text_events, speech)
 
@@ -494,18 +505,24 @@ def main():
     (OUT / "skeleton.json").write_text(jdump({"source": source, **report_a, "report_B_video": report_b}),
                                        encoding="utf-8")
 
-    checks = run_checks(jobs, title, thumb, end_detected, sound, sil_strict, shots)
+    checks = run_checks(jobs, title, thumb, speech, shots, meta["duration"], sound, sil_strict)
     for name, ok, detail in checks:
         print("CHECK", name, "PASS" if ok else "FAIL", "-", detail)
 
-        lines = ["# Analysis summary", f"- Duration: {meta['duration']:.1f} s",
-             f"- Shots: {len(shots)}, median {pacing(shots).get('median_shot_s')} s",
-             f"- Hook: {jobs['hook_number']}",
-             f"- Confirmed stake ladder: {[r['value'] for r in jobs['stake_records_confirmed']]}",
-             f"- Payoff: {jobs['payoff_number']}",
-             f"- End card starts at: {jobs['end_card_start']} s",
-             f"- Thumbnail words read: {[w['text'] for w in thumb.get('text', [])]}",
-             "", "## Checks"]
+    hook_line = jobs["hook_line"]["text"] if jobs["hook_line"] else None
+    lines = [
+        "# Analysis summary",
+        f"- Duration: {meta['duration']:.1f} s",
+        f"- Shots: {len(shots)}, median {pacing(shots).get('median_shot_s')} s",
+        f"- Hook line (first spoken line): {hook_line}",
+        f"- Hook number (within 8 s): {jobs['hook_number']}",
+        f"- Stake ladder from speech: {[r['value'] for r in jobs['stake_records']]}",
+        f"- Payoff: {jobs['payoff_number']}",
+        f"- End card: {jobs['end_card_start']} s",
+        f"- Thumbnail words read: {[w['text'] for w in thumb.get('text', [])]}",
+        "",
+        "## Checks",
+    ]
     lines += [f"- {n}: {'PASS' if ok else 'FAIL'} ({d})" for n, ok, d in checks]
     lines += ["", "Every item is labeled observed or inferred. See verify.md for checkpoints."]
     (OUT / "summary.md").write_text("\n".join(lines), encoding="utf-8")
