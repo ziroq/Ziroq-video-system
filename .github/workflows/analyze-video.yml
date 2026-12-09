@@ -23,7 +23,7 @@ jobs:
       - name: Download the video from Google Drive
         run: |
           mkdir -p inputs
-          gdown --fuzzy "https://drive.google.com/file/d/1puTIBnCkbGNAI0NvrV8Tqf16d4NlPy4z/view?usp=drivesdk" -O inputs/video.mp4
+          gdown "1puTIBnCkbGNAI0NvrV8Tqf16d4NlPy4z" -O inputs/video.mp4
           ls -la inputs/video.mp4
 
       - name: Analyze the video
