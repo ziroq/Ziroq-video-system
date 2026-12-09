@@ -36,4 +36,6 @@ jobs:
           path: |
             out/analysis/*.json
             out/analysis/summary.md
+            out/analysis/verify.md
+            out/analysis/checkpoints/*.png
           if-no-files-found: ignore
