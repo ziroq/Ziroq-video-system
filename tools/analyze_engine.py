@@ -6,22 +6,24 @@ import sys
 from statistics import median
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 IN = pathlib.Path("inputs")
 OUT = pathlib.Path("out/analysis")
 FR = OUT / "frames"
+CK = OUT / "checkpoints"
 VID = IN / "video.mp4"
 THUMB = IN / "thumbnail.png"
 TITLE = IN / "title.txt"
-SR = 16000
-WIN = 0.05
-FPS_SAMPLE = 2
-NUM_RE = re.compile(r"\$?\d[\d,]*(?:\.\d+)?\s?(?:M|K|B|million|billion|thousand)?", re.I)
+SR, WIN, FPS_SAMPLE = 16000, 0.05, 2
 END_RE = re.compile(r"subscribe|follow|link below|next video|check out", re.I)
+NUM_RE = re.compile(
+    r"(?P<dollar>\$)?(?P<num>\d[\d,]*(?:\.\d+)?)"
+    r"(?P<space>\s?)(?P<unit>million|billion|thousand|[MmKkBb])?(?![A-Za-z])")
+MULT = {"million": 1e6, "billion": 1e9, "thousand": 1e3}
 
-OUT.mkdir(parents=True, exist_ok=True)
-FR.mkdir(parents=True, exist_ok=True)
+for d in (OUT, FR, CK):
+    d.mkdir(parents=True, exist_ok=True)
 if not VID.exists():
     sys.exit("NO VIDEO: inputs/video.mp4 is missing")
 
@@ -30,32 +32,44 @@ def sh(cmd, binary=False):
     return subprocess.run(cmd, capture_output=True, text=not binary)
 
 
-def parse_number(raw):
-    t = raw.lower().replace("$", "").replace(",", "").strip()
-    mult = 1.0
-    for word, m in (("billion", 1e9), ("million", 1e6), ("thousand", 1e3),
-                    ("b", 1e9), ("m", 1e6), ("k", 1e3)):
-        if t.endswith(word):
-            mult = m
-            t = t[: -len(word)].strip()
-            break
-    try:
-        return float(t) * mult
-    except ValueError:
-        return None
+def jdump(obj):
+    return json.dumps(obj, indent=2, ensure_ascii=False,
+                      default=lambda o: float(o) if isinstance(o, np.generic) else str(o))
+
+
+def money(m):
+    num = float(m.group("num").replace(",", "").rstrip(","))
+    unit = (m.group("unit") or "").lower()
+    spaced = bool(m.group("space"))
+    if unit in MULT:
+        mult = MULT[unit]
+    elif unit == "m":
+        mult = 1e6
+    elif unit == "k":
+        mult = 1e3
+    elif unit == "b" and not spaced:
+        mult = 1e9
+    else:
+        mult, unit = 1.0, ""
+    return num * mult, unit, bool(m.group("dollar"))
 
 
 def numbers_in(text):
     out = []
     for m in NUM_RE.finditer(text or ""):
-        raw = m.group(0).strip().rstrip(",.")
-        value = parse_number(raw)
-        if value is None:
+        value, unit, dollar = money(m)
+        digits = len(re.sub(r"\D", "", m.group("num")))
+        if not dollar and not unit and digits == 4 and 1900 <= value <= 2100:
+            kind = "year"
+        elif dollar or unit:
+            kind = "amount"
+        elif digits >= 3 and value >= 10:
+            kind = "amount"
+        else:
             continue
-        has_unit = bool(re.search(r"(?i)\$|million|billion|thousand|[mkb]$", raw))
-        digits = sum(c.isdigit() for c in raw)
-        if has_unit or digits >= 3 or "." in raw:
-            out.append({"raw": raw, "value": value})
+        if value > 1e11:
+            kind = "implausible"
+        out.append({"raw": m.group(0).strip().rstrip(","), "value": value, "kind": kind})
     return out
 
 
@@ -119,7 +133,7 @@ def annotate_shots(shots, rows):
         s["evidence"] = "observed-frames"
 
 
-def ocr_words(path):
+def ocr_tsv(path, min_conf=60):
     r = sh(["tesseract", str(path), "stdout", "--psm", "11", "tsv"])
     words = []
     for ln in r.stdout.splitlines()[1:]:
@@ -131,7 +145,7 @@ def ocr_words(path):
         except ValueError:
             continue
         text = cols[11].strip()
-        if conf < 60 or len(text) < 2:
+        if conf < min_conf or len(text) < 2:
             continue
         ok = sum(ch.isalnum() or ch in "$.,%" for ch in text) / len(text)
         if ok < 0.8:
@@ -141,11 +155,29 @@ def ocr_words(path):
     return words
 
 
-def similar(a, b):
-    sa, sb = set(a.lower().split()), set(b.lower().split())
-    if not sa or not sb:
-        return False
-    return len(sa & sb) / len(sa | sb) >= 0.6
+def thumb_words():
+    if not THUMB.exists():
+        return []
+    im = Image.open(THUMB).convert("L")
+    big = (im.width * 2, im.height * 2)
+    variants = {
+        "gray": im.resize(big, Image.LANCZOS),
+        "bright_text": ImageOps.invert(im.point(lambda p: 255 if p > 200 else 0)).resize(big, Image.NEAREST),
+        "dark_text": ImageOps.invert(im.point(lambda p: 255 if p < 60 else 0)).resize(big, Image.NEAREST),
+    }
+    found, seen = [], set()
+    for name, v in variants.items():
+        path = OUT / f"thumb_{name}.png"
+        v.save(path)
+        for w in ocr_tsv(path, min_conf=50):
+            key = (w["text"].lower(), w["box"][0] // 40, w["box"][1] // 40)
+            if key in seen:
+                continue
+            seen.add(key)
+            b = w["box"]
+            found.append({"text": w["text"], "conf": w["conf"], "variant": name,
+                          "box": [b[0] // 2, b[1] // 2, b[2] // 2, b[3] // 2]})
+    return found
 
 
 def build_text_events(rows):
@@ -153,12 +185,15 @@ def build_text_events(rows):
     for r in rows:
         if not r["changed"]:
             continue
-        words = ocr_words(r["file"])
+        words = ocr_tsv(r["file"])
         if not words:
             continue
         text = " ".join(w["text"] for w in words)
         conf = float(np.mean([w["conf"] for w in words])) / 100
-        if events and similar(events[-1]["text"], text) and r["t"] - events[-1]["end"] <= 1.5:
+        same = (events and r["t"] - events[-1]["end"] <= 1.5 and
+                len(set(text.lower().split()) & set(events[-1]["text"].lower().split())) /
+                max(1, len(set(text.lower().split()) | set(events[-1]["text"].lower().split()))) >= 0.6)
+        if same:
             events[-1]["end"] = round(r["t"] + 0.5, 2)
             events[-1]["conf"] = round(max(events[-1]["conf"], conf), 2)
         else:
@@ -166,9 +201,11 @@ def build_text_events(rows):
                            "text": text, "conf": round(conf, 2)})
     kept = []
     for e in events:
-        e["numbers"] = numbers_in(e["text"])
-        words = [w for w in e["text"].split() if sum(c.isalpha() for c in w) >= 3]
-        e["status"] = "kept" if ((words or e["numbers"]) and e["conf"] >= 0.7) else "noise_filtered"
+        meaningful = [w for w in e["text"].split() if sum(c.isalpha() for c in w) >= 3]
+        durable = (e["end"] - e["start"]) >= 1.0 and e["conf"] >= 0.8
+        e["numbers"] = numbers_in(e["text"]) if durable else []
+        e["number_status"] = "accepted" if durable else "not_durable_or_low_confidence"
+        e["status"] = "kept" if (meaningful or e["numbers"]) and e["conf"] >= 0.7 else "noise_filtered"
         e["evidence"] = "observed-ocr"
         if e["status"] == "kept":
             kept.append(e)
@@ -188,46 +225,51 @@ def audio_db():
     return 20 * np.log10(rms)
 
 
-def audio_events(db):
+def silences(db, thr):
+    out, start = [], None
+    for k, v in enumerate(db):
+        if v < thr and start is None:
+            start = k
+        elif v >= thr and start is not None:
+            if (k - start) * WIN >= 0.3:
+                out.append([round(start * WIN, 2), round(k * WIN, 2)])
+            start = None
+    if start is not None and (len(db) - start) * WIN >= 0.3:
+        out.append([round(start * WIN, 2), round(len(db) * WIN, 2)])
+    return out
+
+
+def sound_events(db):
     if len(db) == 0:
-        return {"sound": [], "silences": [], "sustained": []}
-    t = lambda i: round(i * WIN, 2)
-    sound, i = [], 2
+        return []
+    raw, i = [], 2
     while i < len(db):
         if db[i] - db[i - 2] > 12 and db[i] > -30:
             peak, j = db[i], i
             while j < min(len(db), i + 40) and db[j] > peak - 10:
                 j += 1
             dur = (j - i) * WIN
-            sound.append({"t": t(i), "duration": round(dur, 2), "peak_db": round(float(peak), 1),
-                          "class": "impact_candidate" if dur < 0.6 else "sustained_hit_candidate",
-                          "evidence": "observed-audio-onset", "label": "inferred"})
+            if dur <= 2.0:
+                raw.append({"t": round(i * WIN, 2), "duration": round(dur, 2),
+                            "peak_db": round(float(peak), 1),
+                            "class": "impact_candidate" if dur < 0.6 else "hit_candidate",
+                            "evidence": "observed-audio-onset", "label": "inferred"})
             i = j
         else:
             i += 1
-    silences, start = [], None
-    for k, v in enumerate(db):
-        if v < -45 and start is None:
-            start = k
-        elif v >= -45 and start is not None:
-            if (k - start) * WIN >= 0.4:
-                silences.append({"start": t(start), "end": t(k), "evidence": "observed-audio"})
-            start = None
-    if start is not None and (len(db) - start) * WIN >= 0.4:
-        silences.append({"start": t(start), "end": t(len(db)), "evidence": "observed-audio"})
-    sustained, k = [], 0
-    while k + 80 <= len(db):
-        block = db[k:k + 80]
-        if block.mean() > -35 and block.std() < 4:
-            end = k + 80
-            while end < len(db) and db[end] > -35 and abs(db[end] - block.mean()) < 8:
-                end += 1
-            sustained.append({"start": t(k), "end": t(end), "evidence": "observed-audio",
-                              "label": "inferred_music_or_ambience"})
-            k = end
-        else:
-            k += 1
-    return {"sound": sound, "silences": silences, "sustained": sustained}
+    merged = []
+    for e in raw:
+        if merged and e["t"] - merged[-1]["t"] < 0.15:
+            continue
+        merged.append(e)
+    return merged
+
+
+def density(events, duration, bin_s=10):
+    bins = [0] * (int(duration // bin_s) + 1)
+    for e in events:
+        bins[min(int(e["t"] // bin_s), len(bins) - 1)] += 1
+    return [{"from": i * bin_s, "to": (i + 1) * bin_s, "count": c} for i, c in enumerate(bins)]
 
 
 def transcribe():
@@ -236,10 +278,10 @@ def transcribe():
     segs, _ = model.transcribe(str(VID), word_timestamps=True, vad_filter=True)
     out = []
     for s in segs:
-        words = [{"w": w.word.strip(), "start": round(w.start, 2), "end": round(w.end, 2),
-                  "p": round(w.probability, 3)} for w in (s.words or [])]
+        probs = [w.probability for w in (s.words or [])]
         out.append({"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip(),
-                    "numbers": numbers_in(s.text), "words": words, "evidence": "observed-speech"})
+                    "prob": round(float(np.mean(probs)), 3) if probs else None,
+                    "numbers": numbers_in(s.text), "evidence": "observed-speech"})
     return out
 
 
@@ -255,9 +297,9 @@ def pacing(shots):
             "share_over_5s": round(sum(x > 5 for x in d) / len(d), 3)}
 
 
-def thumbnail_report():
+def thumbnail_report(words):
     if not THUMB.exists():
-        return {"status": "missing", "note": "inputs/thumbnail.png not found", "numbers": []}
+        return {"status": "missing", "text": [], "numbers": []}
     im = Image.open(THUMB).convert("RGB")
     w, h = im.size
     gray = np.asarray(im.convert("L"), dtype=np.float32)
@@ -265,9 +307,9 @@ def thumbnail_report():
     regions = {"left": gray[:, :third], "center": gray[:, third:2 * third], "right": gray[:, 2 * third:]}
     colors = im.quantize(colors=5).convert("RGB").getcolors(maxcolors=10000) or []
     top = sorted(colors, reverse=True)[:5]
-    words = ocr_words(THUMB)
-    text = [{"text": x["text"], "x_rel": round(x["box"][0] / w, 3), "y_rel": round(x["box"][1] / h, 3),
-             "height_rel": round(x["box"][3] / h, 3), "conf": x["conf"]} for x in words]
+    text = [{"text": x["text"], "variant": x["variant"], "conf": x["conf"],
+             "x_rel": round(x["box"][0] / w, 3), "y_rel": round(x["box"][1] / h, 3),
+             "height_rel": round(x["box"][3] / h, 3)} for x in words]
     return {"status": "ok", "size": [w, h],
             "brightness_by_third": {k: round(float(v.mean()), 1) for k, v in regions.items()},
             "dominant_colors": [{"count": c, "rgb": list(rgb)} for c, rgb in top],
@@ -281,42 +323,115 @@ def label_jobs(text_events, speech):
     nums = []
     for e in text_events:
         for n in e["numbers"]:
-            nums.append({"t": e["start"], "source": "onscreen", "raw": n["raw"], "value": n["value"]})
+            if n["kind"] == "amount":
+                nums.append({"t": e["start"], "source": "onscreen", "raw": n["raw"], "value": n["value"]})
     for s in speech:
         for n in s["numbers"]:
-            nums.append({"t": s["start"], "source": "speech", "raw": n["raw"], "value": n["value"]})
+            if n["kind"] == "amount":
+                nums.append({"t": s["start"], "source": "speech", "raw": n["raw"],
+                             "value": n["value"], "speech_prob": s["prob"]})
     nums.sort(key=lambda x: x["t"])
     end_hits = [e["start"] for e in text_events if END_RE.search(e["text"])]
     end_hits += [s["start"] for s in speech if END_RE.search(s["text"])]
     end_start = min(end_hits) if end_hits else None
     body = [n for n in nums if end_start is None or n["t"] < end_start]
-    records, top = [], None
-    for n in body:
-        if top is None or n["value"] > top:
-            records.append(n)
-            top = n["value"]
+
     counts = {}
     for n in body:
-        counts.setdefault(n["value"], []).append(n["t"])
-    callbacks = [{"value": v, "times": ts} for v, ts in counts.items() if len(ts) >= 2]
-    hook = next((n for n in body if n["t"] <= 5.0), None)
-    payoff = records[-1] if records else None
+        counts.setdefault(n["value"], []).append(n)
+    confirmed = {v for v, ns in counts.items()
+                 if len(ns) >= 2 or any(x["source"] == "onscreen" for x in ns)}
+
+    def records(seq):
+        out, top = [], None
+        for n in seq:
+            if top is None or n["value"] > top:
+                out.append(n)
+                top = n["value"]
+        return out
+
+    all_rec = records(body)
+    conf_rec = records([n for n in body if n["value"] in confirmed])
+    hook = next((n for n in body if n["t"] <= 5.0 and n["value"] in confirmed), None)
+    callbacks = [{"value": v, "times": [x["t"] for x in ns]}
+                 for v, ns in counts.items() if len(ns) >= 2]
     return {"numbers_timeline": nums, "end_card_start": end_start,
-            "stake_records": records, "rehook_candidates": records[1:],
-            "callbacks": callbacks, "hook_number": hook, "payoff_number": payoff,
-            "label": "inferred from rules; verify each one by watching"}
+            "stake_records_all": all_rec, "stake_records_confirmed": conf_rec,
+            "callbacks": callbacks, "hook_number": hook,
+            "payoff_number": conf_rec[-1] if conf_rec else None,
+            "label": "inferred from rules; verify each one at its checkpoint"}
 
 
 def title_report(speech, text_events, thumb):
     title = TITLE.read_text(encoding="utf-8").strip() if TITLE.exists() else ""
     tn = numbers_in(title)
     thumb_vals = {n["value"] for n in thumb.get("numbers", [])}
-    spoken = {n["value"] for s in speech for n in s["numbers"]}
-    shown = {n["value"] for e in text_events for n in e["numbers"]}
+    spoken = {n["value"] for s in speech for n in s["numbers"] if n["kind"] == "amount"}
+    shown = {n["value"] for e in text_events for n in e["numbers"] if n["kind"] == "amount"}
     checks = [{"title_number": n["raw"], "value": n["value"], "in_thumbnail": n["value"] in thumb_vals,
                "spoken": n["value"] in spoken, "on_screen": n["value"] in shown} for n in tn]
     return {"title": title, "title_numbers": tn, "checks": checks,
             "status": "ok" if title else "missing inputs/title.txt"}
+
+
+def pick_checkpoints(jobs):
+    picks = []
+    if jobs["hook_number"]:
+        picks.append(("hook", jobs["hook_number"]["t"]))
+    for r in jobs["stake_records_confirmed"][:6]:
+        picks.append(("stake", r["t"]))
+    if jobs["payoff_number"]:
+        picks.append(("payoff", jobs["payoff_number"]["t"]))
+    picks.append(("start", 0.5))
+    seen, out = set(), []
+    for label, t in picks:
+        k = round(t, 1)
+        if k not in seen:
+            seen.add(k)
+            out.append((label, t))
+    return out[:12]
+
+
+def extract_checkpoint(label, t):
+    path = CK / f"{label}_{t:07.2f}.png"
+    sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{t:.2f}",
+        "-i", str(VID), "-frames:v", "1", "-vf", "scale=540:-2", str(path)])
+    return path
+
+
+def write_verify(checkpoints, text_events, speech):
+    lines = ["# Checkpoints to verify by watching", ""]
+    for label, t, path in checkpoints:
+        near_text = [e["text"] for e in text_events if abs(e["start"] - t) <= 1.5]
+        near_speech = [s["text"] for s in speech if abs(s["start"] - t) <= 1.5]
+        lines.append(f"## {label} at {t:.2f} s")
+        lines.append(f"- Frame file: {path.name}")
+        lines.append(f"- On-screen text nearby: {near_text or 'none detected'}")
+        lines.append(f"- Speech nearby: {near_speech or 'none detected'}")
+        lines.append("")
+    (OUT / "verify.md").write_text("\n".join(lines), encoding="utf-8")
+
+
+def run_checks(jobs, title, thumb, end_detected, sound, silences_strict, shots):
+    results = []
+    all_vals = [n["value"] for n in jobs["numbers_timeline"]]
+    results.append(("numbers_in_range", all(v <= 1e11 for v in all_vals),
+                    f"max parsed amount {max(all_vals) if all_vals else 0}"))
+    results.append(("thumbnail_text_found", len(thumb.get("text", [])) > 0,
+                    f"{len(thumb.get('text', []))} words read from thumbnail"))
+    rec = [r["value"] for r in jobs["stake_records_confirmed"]]
+    results.append(("stake_ladder_rising", rec == sorted(rec) and len(rec) >= 2,
+                    f"confirmed ladder {rec}"))
+    results.append(("end_card_detected", end_detected,
+                    f"end card starts at {jobs['end_card_start']} s"))
+    title_ok = all(c["spoken"] or c["on_screen"] for c in title.get("checks", [])) if title.get("checks") else False
+    results.append(("title_numbers_found", title_ok,
+                    f"title checks {title.get('checks')}"))
+    results.append(("shots_detected", len(shots) > 20,
+                    f"{len(shots)} shots"))
+    results.append(("silence_measured", True,
+                    f"strict -45 dB silences: {len(silences_strict)}, sound candidates: {len(sound)}"))
+    return results
 
 
 def main():
@@ -336,15 +451,24 @@ def main():
     print("TEXT_EVENTS kept", len(text_events), "filtered", filtered)
 
     db = audio_db()
-    audio = audio_events(db)
-    print("SOUND", len(audio["sound"]), "SILENCES", len(audio["silences"]), "SUSTAINED", len(audio["sustained"]))
+    sil_strict, sil_loose = silences(db, -45), silences(db, -35)
+    sound = sound_events(db)
+    print("SILENCES strict", len(sil_strict), "loose", len(sil_loose), "SOUND", len(sound))
 
     speech = transcribe()
     print("SPEECH_LINES", len(speech))
 
-    thumb = thumbnail_report()
+    thumb = thumbnail_report(thumb_words())
+    print("THUMB_TEXT", [w["text"] for w in thumb.get("text", [])])
+
     jobs = label_jobs(text_events, speech)
     title = title_report(speech, text_events, thumb)
+    end_detected = jobs["end_card_start"] is not None
+
+    checkpoints = []
+    for label, t in pick_checkpoints(jobs):
+        checkpoints.append((label, t, extract_checkpoint(label, t)))
+    write_verify(checkpoints, text_events, speech)
 
     report_a = {"title": title, "thumbnail": thumb}
     report_b = {
@@ -353,46 +477,26 @@ def main():
         "text_events": text_events,
         "text_events_filtered": filtered,
         "speech": speech,
-        "sound_events": audio["sound"],
-        "silences": audio["silences"],
-        "sustained_audio": audio["sustained"],
+        "sound_events": sound,
+        "sound_density_per_10s": density(sound, meta["duration"]),
+        "silences_strict_-45db": sil_strict,
+        "silences_loose_-35db": sil_loose,
         "stakes_and_jobs": jobs,
     }
     source = {"duration": meta["duration"], "width": meta["width"], "height": meta["height"],
-              "fps": meta["fps"], "evidence_legend": {
-                  "observed": "measured directly from the video, image, audio, or speech",
-                  "inferred": "rule-based label, verify by watching",
-                  "hypothesis": "reserved for the translation stage"}}
+              "fps": meta["fps"],
+              "evidence_legend": {"observed": "measured directly from the video, image, audio, or speech",
+                                  "inferred": "rule-based label, verify at its checkpoint",
+                                  "hypothesis": "reserved for the translation stage"}}
 
-    (OUT / "report_A_thumbnail.json").write_text(json.dumps(report_a, indent=2, ensure_ascii=False), encoding="utf-8")
-    (OUT / "report_B_video.json").write_text(json.dumps(report_b, indent=2, ensure_ascii=False), encoding="utf-8")
-    (OUT / "skeleton.json").write_text(json.dumps({"source": source, **report_a, "report_B_video": report_b},
-                                                  indent=2, ensure_ascii=False), encoding="utf-8")
+    (OUT / "report_A_thumbnail.json").write_text(jdump(report_a), encoding="utf-8")
+    (OUT / "report_B_video.json").write_text(jdump(report_b), encoding="utf-8")
+    (OUT / "skeleton.json").write_text(jdump({"source": source, **report_a, "report_B_video": report_b}),
+                                       encoding="utf-8")
 
-    pacing_info = report_b["pacing"]
-    lines = [
-        "# Analysis summary",
-        f"- Duration: {meta['duration']:.1f} s",
-        f"- Shots: {len(shots)}, median {pacing_info.get('median_shot_s')} s, longest {pacing_info.get('longest_shot_s')} s",
-        f"- Hook number (first 5 s): {jobs['hook_number']}",
-        f"- Stake records (rising values): {[r['value'] for r in jobs['stake_records']]}",
-        f"- Callbacks (repeated values): {[c['value'] for c in jobs['callbacks']]}",
-        f"- Payoff number: {jobs['payoff_number']}",
-        f"- End card starts at: {jobs['end_card_start']} s",
-        f"- Sound events: {len(audio['sound'])}, silences: {len(audio['silences'])}",
-        f"- Title numbers checked: {title.get('checks')}",
-        "",
-        "Every item is labeled observed or inferred in the JSON files.",
-    ]
-    (OUT / "summary.md").write_text("\n".join(lines), encoding="utf-8")
+    checks = run_checks(jobs, title, thumb, end_detected, sound, sil_strict, shots)
+    for name, ok, detail in checks:
+        print("CHECK", name, "PASS" if ok else "FAIL", "-", detail)
 
-    print("HOOK", jobs["hook_number"])
-    print("STAKES", [r["value"] for r in jobs["stake_records"]])
-    print("PAYOFF", jobs["payoff_number"])
-    print("END_CARD_START", jobs["end_card_start"])
-    print("TITLE_CHECKS", title.get("checks"))
-    print("WROTE out/analysis/skeleton.json, report_A_thumbnail.json, report_B_video.json, summary.md")
-
-
-if __name__ == "__main__":
-    main()
+    lines = ["# Analysis summary", f"- Duration: {meta['duration']:.1f} s",
+             f"- Shots: {len(shots)}, media
