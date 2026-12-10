@@ -1,0 +1,33 @@
+{
+  "project_id": "moon_recession_001",
+  "format": "vertical",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "voice": "en-US-AndrewNeural",
+  "title": "The Moon Is Moving Away From Earth — How Do We Know?",
+  "thumbnail_text": "3.8 CM / YEAR",
+  "thumbnail_question": "THE MOON IS LEAVING?",
+  "hook": "The Moon is moving away from Earth. And we can measure it.",
+  "sources": [
+    "https://science.nasa.gov/moon/",
+    "https://science.nasa.gov/solar-system/moon/"
+  ],
+  "scenes": [
+    {"narration":"The Moon is moving away from Earth. And we can measure it.","caption":"THE MOON IS MOVING AWAY","visual":"Earth and Moon separated by a bright measured distance line; dramatic scale."},
+    {"narration":"Not by guessing. Not from a photograph. With lasers.","caption":"WE USE LASERS","visual":"A narrow laser beam travels from an observatory on Earth toward the Moon."},
+    {"narration":"The Moon is roughly three hundred eighty-four thousand kilometers away.","caption":"384,400 KM AWAY","visual":"Earth and Moon with a clean distance callout and scale markers."},
+    {"narration":"Scientists fire laser pulses toward special reflectors left on the lunar surface.","caption":"LASER REFLECTORS","visual":"Close-up illustration of a retroreflector array on dusty lunar ground."},
+    {"narration":"A tiny fraction of that light returns to Earth.","caption":"LIGHT COMES BACK","visual":"Laser pulse returns from the Moon toward an observatory; high contrast beam."},
+    {"narration":"By timing the round trip, they calculate the distance with extraordinary precision.","caption":"TIME THE ROUND TRIP","visual":"Precision timer and pulse waveform beside the Earth-Moon line."},
+    {"narration":"And those measurements reveal something surprising.","caption":"HERE IS THE SURPRISE","visual":"Distance measurements plotted as a rising line; dramatic reveal."},
+    {"narration":"The Moon moves away by about three point eight centimeters every year.","caption":"3.8 CM PER YEAR","visual":"Moon orbit shown gradually widening, with a clear yearly distance marker."},
+    {"narration":"That is slower than your fingernails grow.","caption":"SLOWER THAN YOU THINK","visual":"Small ruler comparison: tiny annual shift beside a fingernail growth marker."},
+    {"narration":"So why is it happening? The answer is Earth's tides.","caption":"THE TIDES ARE THE CLUE","visual":"Ocean tidal bulges on Earth aligned slightly ahead of the Moon."},
+    {"narration":"The Moon raises tides, and Earth's rotation carries the tidal bulge slightly ahead.","caption":"EARTH ROTATES AHEAD","visual":"Earth rotating with an exaggerated, clearly labelled tidal bulge ahead of the Moon."},
+    {"narration":"That gravitational interaction transfers a little of Earth's rotational energy to the Moon's orbit.","caption":"ENERGY TRANSFER","visual":"Simple labelled energy-flow arrows from Earth's rotation to the Moon's orbit."},
+    {"narration":"Earth's rotation slowly changes, while the Moon gains orbital energy and moves outward.","caption":"THE ORBIT GROWS","visual":"Earth day-cycle icon and widening Moon orbit, shown as a scientific diagram."},
+    {"narration":"The change is tiny each year, but laser measurements can detect it.","caption":"TINY CHANGE. REAL MEASUREMENT.","visual":"Laser return signal resolves a tiny distance change on a precision scale."},
+    {"narration":"So the next time you see the Moon, remember: it is still moving.","caption":"LOOK UP. IT IS MOVING.","visual":"Moon above Earth horizon; the opening Earth-Moon laser line returns as a visual loop."}
+  ]
+}

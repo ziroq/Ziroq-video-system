@@ -1,74 +1,36 @@
-name: render-episode
-
+name: Build Moon Documentary
 on:
   workflow_dispatch:
-
 permissions:
-  contents: write
-
+  contents: read
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-
+      - name: Checkout clean rebuild
+        uses: actions/checkout@v4
+        with:
+          ref: rebuild/free-cinematic-engine
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Install system packages
+          cache: pip
+      - name: Install FFmpeg and fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6 libice6 libegl1
-
-      - run: pip install edge-tts playwright
-
-      - run: python -m playwright install --with-deps chromium
-
-      - run: npm install
-
-      - name: Install Blender 4.2
-        run: |
-          curl -sL https://download.blender.org/release/Blender4.2/ -o idx.html
-          F=$(grep -oE 'blender-4\.2\.[0-9]+-linux-x64\.tar\.xz' idx.html | sort -uV | tail -1)
-          curl -sL "https://download.blender.org/release/Blender4.2/$F" -o blender.tar.xz
-          tar -xf blender.tar.xz
-          mv blender-4.2.*-linux-x64 blender-bin
-
-      - name: Fetch MPFB
-        run: |
-          curl -sL -H "User-Agent: ziroq-engine" https://api.github.com/repos/makehumancommunity/mpfb2/releases/latest -o rel.json
-          URL=$(python3 -c "import json;r=json.load(open('rel.json'));a=[x for x in r.get('assets',[]) if x['name'].lower().endswith('.zip')];print(a[0]['browser_download_url'] if a else r['zipball_url'])")
-          curl -sL -H "User-Agent: ziroq-engine" "$URL" -o mpfb.zip
-
-      - name: Render Bill in 3D
-        run: ./blender-bin/blender -b --factory-startup --python tools/render_bill.py -- mpfb.zip
-
-      - name: Pick next episode
-        run: python pipeline/next_episode.py
-
-      - name: Build episode
-        run: python pipeline/build.py scripts/next.json
-
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - name: Install Python packages
+        run: pip install -r requirements.txt
+      - name: Validate episode
+        run: python engine/validate_project.py projects/moon_recession/project.json
       - name: Render video
-        run: mkdir -p out && npx remotion render src/index.ts Episode out/episode.mp4 --concurrency=2
-
+        run: python engine/render.py projects/moon_recession/project.json
+      - name: Generate thumbnail
+        run: python engine/thumbnail.py
       - uses: actions/upload-artifact@v4
         with:
-          name: episode
+          name: moon-documentary
           path: out/
-          if-no-files-found: warn
-
-      - name: Save episode log
-        if: success()
-        run: |
-          git config user.name "shorts-engine"
-          git config user.email "engine@users.noreply.github.com"
-          git add pool/ledger.json scripts/next.json
-          git commit -m "Log episode" || echo "nothing to commit"
-          git push
+          if-no-files-found: error
+          retention-days: 14
